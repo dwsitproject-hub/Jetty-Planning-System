@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { JobAlreadyRunningError, failInterruptedJobs, startJob } from './atg-gap-jobs.js';
+import { JobAlreadyRunningError, failAbandonedJobs, startJob } from './atg-gap-jobs.js';
 
 /** Minimal in-memory stand-in for the pg pool, enough for startJob's queries. */
 function fakeDb({ conflict = false } = {}) {
@@ -95,10 +95,10 @@ describe('atg-gap-jobs', () => {
     await assert.rejects(startJob(fakeDb({ conflict: true }), input, async () => ({})), JobAlreadyRunningError);
   });
 
-  it('fails jobs left running after a restart', async () => {
+  it('fails jobs whose owner stopped sending heartbeats', async () => {
     const db = fakeDb();
     db.jobs.push({ id: 1, status: 'running' }, { id: 2, status: 'done' });
-    assert.equal(await failInterruptedJobs(db), 1);
+    assert.equal(await failAbandonedJobs(db), 1);
     assert.equal(db.jobs[0].error, 'interrupted_by_restart');
     assert.equal(db.jobs[1].status, 'done');
   });

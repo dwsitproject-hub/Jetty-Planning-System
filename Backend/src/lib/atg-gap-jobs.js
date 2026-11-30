@@ -3,9 +3,14 @@
  * The HTTP call returns a job id at once; the page polls the job row for progress and result.
  */
 
+import { INSTANCE_ID } from './instance-id.js';
+
 export const JOB_KINDS = ['preview', 'simulate', 'resync', 'source_preview', 'source_recover'];
 const STALE_AFTER_MINUTES = 15;
 const PROGRESS_MIN_INTERVAL_MS = 700;
+const HEARTBEAT_INTERVAL_MS = 30_000;
+/** Three missed heartbeats: the owner node is gone. */
+const ABANDONED_AFTER_SECONDS = 90;
 
 export class JobAlreadyRunningError extends Error {
   constructor() {
@@ -31,12 +36,28 @@ function mapJob(row) {
   };
 }
 
-/** Jobs left "running" by a crashed process or a restart can never finish. */
-export async function failInterruptedJobs(db) {
+/**
+ * Fail jobs whose owner stopped sending heartbeats (crashed node). Jobs another live node is
+ * still running keep their heartbeat fresh, so a node that restarts never cancels them.
+ */
+export async function failAbandonedJobs(db) {
   const r = await db.query(
     `UPDATE atg_gap_jobs
      SET status = 'failed', error = 'interrupted_by_restart', finished_at = NOW(), updated_at = NOW()
-     WHERE status = 'running'`
+     WHERE status = 'running'
+       AND COALESCE(heartbeat_at, updated_at) < NOW() - ($1::int * INTERVAL '1 second')`,
+    [ABANDONED_AFTER_SECONDS]
+  );
+  return r.rowCount;
+}
+
+/** On shutdown, fail this node's own running jobs at once instead of waiting for the heartbeat to go stale. */
+export async function failOwnRunningJobs(db) {
+  const r = await db.query(
+    `UPDATE atg_gap_jobs
+     SET status = 'failed', error = 'interrupted_by_restart', finished_at = NOW(), updated_at = NOW()
+     WHERE status = 'running' AND owner_instance = $1`,
+    [INSTANCE_ID]
   );
   return r.rowCount;
 }
@@ -86,12 +107,13 @@ export async function loadActiveJobs(db, operationIds) {
 }
 
 async function createJob(db, { operationId = null, sourceKey = null, kind, gapKeys, userId }) {
+  await failAbandonedJobs(db);
   await failStaleJobs(db, { operationId, sourceKey });
   try {
     const r = await db.query(
-      `INSERT INTO atg_gap_jobs (operation_id, source_key, kind, gap_keys, created_by)
-       VALUES ($1, $2, $3, $4::jsonb, $5) RETURNING id`,
-      [operationId, sourceKey, kind, JSON.stringify(gapKeys ?? []), userId ?? null]
+      `INSERT INTO atg_gap_jobs (operation_id, source_key, kind, gap_keys, created_by, owner_instance, heartbeat_at)
+       VALUES ($1, $2, $3, $4::jsonb, $5, $6, NOW()) RETURNING id`,
+      [operationId, sourceKey, kind, JSON.stringify(gapKeys ?? []), userId ?? null, INSTANCE_ID]
     );
     return Number(r.rows[0].id);
   } catch (err) {
@@ -129,6 +151,12 @@ function makeProgressWriter(db, jobId) {
 export async function startJob(db, input, work, hooks = {}) {
   const jobId = await createJob(db, input);
   const onProgress = makeProgressWriter(db, jobId);
+  const heartbeat = setInterval(() => {
+    db.query(`UPDATE atg_gap_jobs SET heartbeat_at = NOW() WHERE id = $1 AND status = 'running'`, [jobId]).catch(
+      (e) => console.error('ATG gap job heartbeat failed:', e?.message || e)
+    );
+  }, HEARTBEAT_INTERVAL_MS);
+  heartbeat.unref?.();
 
   setImmediate(async () => {
     try {
@@ -152,6 +180,8 @@ export async function startJob(db, input, work, hooks = {}) {
           [jobId, String(err?.message || err).slice(0, 500)]
         )
         .catch((e) => console.error('ATG gap job failure update failed:', e?.message || e));
+    } finally {
+      clearInterval(heartbeat);
     }
   });
 

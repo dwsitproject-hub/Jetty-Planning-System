@@ -1,0 +1,121 @@
+# JPS — HA, API Gateway & DR readiness plan (v2)
+
+**Based on:** Application Team Guideline v3 and Infra Team Guideline v1.1 (both 27 Nov 2026), checked against the JPS code on `staging` (30 Nov 2026). Replaces the first version of this plan.
+
+**Status (30 Nov):** Phase 1 coded on branch `feat/ha-multi-node-phase1`, tested locally, not committed or deployed. Phases 2–4 wait for the platform answers in §4.
+
+## 1. What the guidelines require, and where JPS stands
+
+| Rule | What it asks | JPS today | Work |
+|---|---|---|---|
+| R3 `/api` path | One `/api` path behind the ALB; partner APIs also on the API Gateway | Browser API is `/api/v1`. **But** SSO is at `/auth/hub` and `/auth/oidc/*`, and Jetty Live at `/jetty-live-stream/*` and `/jetty-live-ws` — all outside `/api`. The ALB sends everything that is not `/api/*` to the frontend | Config + decision (§4, Q1) |
+| R4 no local state | No session, cache or file in the process or on local disk | Auth = JWT cookie, OIDC state = signed cookie, uploads use `UPLOAD_DIR` (NAS-ready). Token cache and OIDC discovery cache are only caches. **Rate limiters are in memory** | Small |
+| R5 jobs once | Lock, or a single-replica worker | 5 cron jobs already hold a Postgres lock. **Email worker, webhook worker, ATG job startup and log purge do not** | **Code (main blocker)** |
+| R6 Redis | Move Redis containers to ApsaraDB Redis | JPS uses no Redis | None |
+| R7 PG HA | `sslmode=require`, reconnect after failover, migrations once | No SSL setting anywhere. Pool has keepalive and timeouts. Migrations are a one-off `exec` | Config (see trap below) |
+| R8 DNS names | No fixed IPs (Zone B is 172.31.96.x) | Hard-coded IPs in `datahub-config.js`, `nginx.alicloud-app.conf`, backup scripts, `.env.example` | Config + 1 code line |
+| R9 DR start | Starts from image + env only | Dockerfile is a dev one (`npm install`, `node --watch`); images built on servers | New production image |
+| R10 staging | Same images and env names | Staging runs on its own compose files | Align |
+
+**Singletons (infra D4):** Jetty Live (RTSP relay) and the new `jps-worker` run on Zone A only, with a stopped cold standby on Zone B.
+
+## 2. Review: what the documents get right, overstate, or miss
+
+**Right**
+- Email and webhook workers have no row claiming. With two nodes both send every item. This is the real blocker.
+- No Redis needed. Jetty Live stays one copy, behind the ALB with WebSocket, not on the API Gateway.
+
+**Overstated**
+- "Move the cron jobs into a single-replica worker." The 5 jobs (tank gauging poll, daily cargo aggregate, ATG purge, SLA notifications, admin-ops alerts) already take `pg_try_advisory_lock`, so two nodes cannot double-run them. The actual problem: cron is on one host and calls `docker compose exec jps-api`, which breaks once `container_name` is removed. Moving the schedule into a worker is for tidiness, not safety.
+- Effort "M-L". The code part is about one week; the rest is packaging and config.
+
+**Missed (found in the code)**
+1. **ATG gap jobs.** On startup `failInterruptedJobs()` marks every `running` job as failed. Restarting node B kills a resync running on node A.
+2. **`sslmode=require` fails on our pg driver.** The installed `pg` treats `require` as `verify-full`, so the connection is rejected unless the ApsaraDB CA is trusted. Use `?uselibpqcompat=true&sslmode=require`, or ship the CA and use `verify-full`. Test on staging first.
+3. **Keep-alive mismatch.** The ALB idle timeout will be ≥ 120 s; Node's default keep-alive is 5 s. The ALB reuses a connection Node just closed → random 502s. Set the server keep-alive above the ALB idle timeout.
+4. **Health check design.** ALB checks `/health/ready` every 5 s and drops a node after 3 failures. A DB blip would then drop both nodes at once. Ready = short-timeout DB check; live = process only.
+5. **Two proxy chains.** Browser: Cloudflare → WAF → ALB. Partner: Cloudflare → WAF → API Gateway. A fixed hop count in `TRUST_PROXY` cannot match both. Set it to the CIDR ranges of the ALB and gateway (config only; Express accepts a CIDR list).
+6. **In-memory rate limits** (login, partner API) double with two nodes and reset on restart. The guideline puts throttling on the gateway for partners. Login limit stays per node (halve it via env).
+7. **Long browser calls** (OCR, Excel export, ATG resync) now hit the ALB timeout, not the gateway.
+8. **Plant-network addresses inside the VPC range.** The ATG tank gauging servers (172.16.11.77, 172.16.246.10) and the Jetty Live camera (172.16.247.222) sit inside the new VPC range 172.16.0.0/12. They need working routes from Zone A **and** Zone B (if a singleton fails over there). Confirm with infra (Q6).
+9. **Egress IP.** ATG, AIS and partners may whitelist today's 147.139.176.70. Infra plans a NAT Gateway with a fixed address; we must list who whitelists it (Q7).
+
+## 3. Plan
+
+### Phase 1 — code (JPS-owned, no platform decision needed; start now)
+
+| # | Change | Files |
+|---|---|---|
+| 1.1 | Email queue: claim rows with `FOR UPDATE SKIP LOCKED`, status `sending` + `claimed_at`; requeue stale claims | `notification-email-worker.js`, migration |
+| 1.2 | Webhook queue: same claim pattern | `integration-webhooks.js`, migration |
+| 1.3 | ATG gap jobs: record `instance_id` and heartbeat; startup fails only own or stale jobs | `atg-gap-jobs.js`, `index.js`, migration |
+| 1.4 | Advisory lock on the daily integration-log purge | `integration-log-retention.js` |
+| 1.5 | `/health/live` (process) and `/health/ready` (DB, short timeout) | `index.js`, new `lib/lifecycle.js` |
+| 1.6 | Graceful shutdown on SIGTERM (stop timers, drain within 30 s, close pool); server keep-alive and header timeouts from env | `index.js`, `lib/lifecycle.js` |
+| 1.7 | `JPS_ROLE=api\|worker\|all` (default `all` = today's behaviour). `worker` runs the background loops and the 5 scheduled jobs in-process; `api` runs none | new `src/worker.js`, `index.js` |
+| 1.8 | Remove the hard-coded `172.28.92.57` default from the DataHub webhook URL; require env | `datahub-config.js` |
+| 1.9 | Tests: claim once under two parallel callers, stale requeue, job ownership, role switch, ready/live | `*.test.js` |
+
+Pool budget for the DB team: default pool max 10 → 2 API nodes + 1 worker = up to 30 connections.
+
+**Phase 1 result (done, local tests pass):**
+
+| # | What was built |
+|---|---|
+| 1.1 / 1.2 | Email and webhook queues are claimed with `FOR UPDATE SKIP LOCKED` plus a lease (`claimed_at` for email, `next_attempt_at` for webhooks). A crashed node's claim expires after 10 min (env, min 1 min). Delivery is at-least-once |
+| 1.3 | ATG gap jobs record `owner_instance` and a 30 s heartbeat. Startup fails only jobs with no heartbeat for 90 s; shutdown fails the node's own jobs |
+| 1.4 | Daily integration-log purge holds a database lock |
+| 1.5 | `/health/live` (process only) and `/health/ready` (database, 2 s timeout, 503 while draining), at `/health/*` and `/api/v1/health/*` |
+| 1.6 | SIGTERM: stop loops, close the server, wait for in-flight work, fail own ATG jobs, close the pool, exit (25 s cap). Keep-alive 125 s |
+| 1.7 | `JPS_ROLE=all\|api\|worker` (default `all` = unchanged). `worker` runs the loops and 6 scheduled jobs in-process (tank poll and admin-ops alerts every 15 min, SLA d1 every 30 min, cargo aggregate hourly, SLA breach 01:00, ATG purge 02:20 in `JPS_SCHEDULER_TZ`, default Asia/Jakarta) |
+| 1.8 | Hard-coded DataHub callback IP removed (display only; empty until `JPS_DATAHUB_WEBHOOK_CALLBACK_URL` is set) |
+| 1.9 | 14 new tests (two-node claims against the real database, job ownership, lock behaviour, health, scheduler timing); migration `160_multi_node_claims.sql` |
+
+**Found while building (not in the guidelines):**
+1. **Existing job locks were unreliable.** The five jobs took their lock through the connection pool, so the lock and the unlock could run on different connections. It worked only because each cron run was a short process. In a long-running worker it would leak. All five now hold the lock on one dedicated connection (`lib/advisory-lock.js`).
+2. **Two lock-key collisions.** Admin-ops alerts and the tank gauging poll both used key 930932, so when both fire at the same minute (`*/15`) one is skipped. The ATG sample purge and the AIS poller both used 930933. Keys are now unique (admin-ops 930935, purge 930936); a test guards uniqueness. Worth checking whether the tank poll was being skipped in production.
+3. `src/lib/ais-poll-job.js` is untracked work in progress, so I left it on its own lock code (key 930933, no collision any more).
+
+**Before using `JPS_ROLE=worker` in production:** stop the matching host cron lines for the same jobs (the locks prevent overlap, not double scheduling), and confirm the host crontab time zone equals `JPS_SCHEDULER_TZ` (the 01:00 and 02:20 jobs depend on it).
+
+### Phase 2 — packaging and config (JPS repo; after infra decides D2, D3, D4, D5)
+
+- **Production image:** `npm ci --omit=dev`, `CMD node src/index.js`, no source mount; pushed to ACR by CI (no builds on servers).
+- **Compose per environment** (prod-A, prod-B, staging, DR): no `container_name`; ports bound to the private IP or 127.0.0.1; services `jps-api`, `jps-worker` (Zone A only), `jps-jetty-live` (Zone A only), one-off `jps-migrate`.
+- **Deploy and backup scripts:** pull images instead of building; stop using `exec jps-api`; backup target moves from the Synology path to NAS or RDS backup.
+- **Database URL** by DNS name with the SSL fix from §2.2.
+- **Files:** `UPLOAD_DIR` → `/mnt/nas/jps` on every node.
+- **Frontend nginx:** remove the `/api` proxy (ALB does it). For `/auth/*` and `/jetty-live-*`, choose one option (Q1): **A** keep a thin nginx proxy to the internal DNS name of the JPS backend and Jetty Live (an allowed path type, no change at Hub), or **B** move SSO under `/api/v1/…` and re-register the OIDC redirect URI at Hub.
+- **Proxy trust:** `TRUST_PROXY` = ALB and API Gateway CIDRs. `CORS_ORIGIN`, `JPS_PUBLIC_ORIGIN`, `OIDC_REDIRECT_URI` from env per environment.
+- **Partner API on the API Gateway:** keep `x-api-key` for partners that cannot do OAuth; allow the integration API and DataHub webhook (raw body kept for the signature) from the gateway only; update `JPS_DATAHUB_WEBHOOK_CALLBACK_URL`; tell partners before cutover.
+- **Jetty Live on the ALB** with WebSocket and long idle timeout; its nginx upstream points to the Zone A DNS name (Zone B has it stopped).
+
+### Phase 3 — prove it on staging (the 4 HA tests the cutover runbook requires)
+
+1. **Node kill:** two API nodes; kill one under load → no errors beyond in-flight requests.
+2. **Jobs run once:** queue 200 emails and webhooks → each sent once; restart one node during an ATG resync → job survives.
+3. **File round-trip:** upload a document through node A, download through node B (NAS).
+4. **Rolling deploy:** redeploy one node at a time with 30 s draining → no failed requests.
+5. Extra: ApsaraDB failover drill (reconnect within 60 s, record whether a restart is needed); check `max_connections` against the pool budget; SSL connection to ApsaraDB.
+
+### Phase 4 — cutover and DR (infra-led; JPS is in Wave 4, after Hub and the other apps)
+
+- Per the cutover runbook: T-7 tests pass, T-1 DNS TTL 60 s and snapshots, T0 deploy on both zones with Zone B weight 0, then 10 → 50 → 100 % over a working day, 7 days on the old path, rollback = weight 0 or old DNS. Migrations must stay backward-compatible.
+- JPS is Tier 1 (DR RTO target < 2 h): DR starts the same ACR images with the DR env and DTS replica; Redis is not used so nothing is lost there; uploads need NAS replication to Zone C; SMTP relay for DR still undecided.
+
+## 4. Questions and decisions
+
+**For the platform team**
+1. SSO and Jetty Live outside `/api`: option A (thin nginx proxy, no Hub change) or B (move under `/api`, new Hub redirect URI)?
+2. D2: NAS mount path for uploads (`/mnt/nas/jps`) and its replication to Zone C?
+3. D3: internal DNS names and internal load balancer for JPS backend and Jetty Live?
+4. D4: confirm the worker and Jetty Live as Zone A singletons with cold standby on Zone B, and the start procedure.
+5. API Gateway edition: timeout, body size and VPC endpoint for the partner API (SI with documents); ALB idle timeout and body limit for OCR and Excel export.
+6. Routes from Zone A and B to the ATG servers and camera (172.16.11.77, 172.16.246.10, 172.16.247.222), which are inside the new VPC range.
+7. Which outside parties whitelist 147.139.176.70 (ATG, AIS vendors, partners)? Infra needs the list before the NAT Gateway change.
+8. D8: JPS is `energi-up.com` (public). Confirm the listener and whether an internal group outside HO needs access.
+9. SMTP relay reachable from the new VPC and from Zone C.
+
+**For you**
+- OK to put the scheduled jobs inside a worker (Phase 1.7), or keep host cron on one designated node?
+- Branch name for Phase 1.

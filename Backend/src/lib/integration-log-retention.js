@@ -2,6 +2,8 @@
  * Retention for the partner API request log (integration_api_request_logs).
  */
 import { pool } from '../db.js';
+import { LOCK_KEYS, withAdvisoryLock } from './advisory-lock.js';
+import { onShutdown } from './lifecycle.js';
 
 export const DEFAULT_RETENTION_DAYS = 30;
 const PURGE_BATCH_SIZE = 5000;
@@ -40,8 +42,8 @@ export async function purgeIntegrationApiLogs(db, retentionDays = resolveRetenti
 
 async function runPurge() {
   try {
-    const deleted = await purgeIntegrationApiLogs(pool);
-    if (deleted > 0) console.log(`[integration-log-retention] purged ${deleted} API log rows`);
+    const run = await withAdvisoryLock(pool, LOCK_KEYS.integrationLogRetention, () => purgeIntegrationApiLogs(pool));
+    if (!run.skipped && run.value > 0) console.log(`[integration-log-retention] purged ${run.value} API log rows`);
   } catch (err) {
     console.error('[integration-log-retention] purge failed:', err?.message || err);
   }
@@ -53,5 +55,9 @@ export function startIntegrationLogRetention() {
   first.unref?.();
   timerId = setInterval(runPurge, DAY_MS);
   timerId.unref?.();
+  onShutdown(() => {
+    clearTimeout(first);
+    clearInterval(timerId);
+  });
   console.log(`[integration-log-retention] started (keep ${resolveRetentionDays()} days)`);
 }
