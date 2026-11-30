@@ -38,6 +38,15 @@ import {
 import { triggerPartnerScheduleIfPartnerTimesChanged } from '../lib/integration-webhooks.js';
 import { resolvePartnerCargoOpsWindow } from '../lib/integration-master-data.js';
 import { loadSamplingDecisionPills } from '../lib/sampling-commodity-qc.js';
+import { parseMovementTypeInput } from '../lib/kuras-movement.js';
+import { kurasStartInsideEntry, parseKurasStartInput, resolveKurasStartColumns } from '../lib/kuras-start.js';
+import { insertKurasPeriods, loadKurasPeriodsByLine, loadPriorKurasPeriods, parseKurasPeriods } from '../lib/kuras-periods.js';
+import {
+  loadPriorMovementTags,
+  resolveMovementTypeColumns,
+  retagKurasForOperation,
+} from '../lib/kuras-movement-store.js';
+import { closeOpenStopOnCargoStart } from '../lib/no-flow-store.js';
 
 const router = express.Router();
 
@@ -408,7 +417,32 @@ async function parseValidateCargoLoadLines(q, body, milestoneKey, scheduleTz, pa
     });
     if (normCommodity.error) return normCommodity.error;
 
+    const movementParsed = parseMovementTypeInput(row.movementType ?? row.movement_type, i);
+    if (!movementParsed.ok) return { ok: false, status: 400, error: movementParsed.error };
+    const kurasStartParsed = parseKurasStartInput(row.kurasStart, i, (s) => parseScheduleInstantToIso(s, scheduleTz));
+    if (!kurasStartParsed.ok) return { ok: false, status: 400, error: kurasStartParsed.error };
+    // undefined = the payload does not mention periods (phone stop, timestamp edit): keep what is stored
+    let kurasPeriods = row.kurasPeriods === undefined ? undefined : [];
+    if (row.kurasPeriods !== undefined && movementParsed.value === 'mixed') {
+      const periodsParsed = parseKurasPeriods(row.kurasPeriods, {
+        lineIndex: i,
+        toIso: (s) => parseScheduleInstantToIso(s, scheduleTz),
+        startIso,
+        endIso,
+        qty: qty ?? manualQty,
+      });
+      if (!periodsParsed.ok) return { ok: false, status: 400, error: periodsParsed.error };
+      kurasPeriods = periodsParsed.value;
+    }
+    const manualKurasIso = kurasStartParsed.value !== 'auto' && kurasStartParsed.value !== 'none' ? kurasStartParsed.value : null;
+    if (manualKurasIso && !kurasStartInsideEntry(manualKurasIso, startIso, endIso)) {
+      return { ok: false, status: 400, error: `cargoLoadLines[${i}]: kuras start must be inside the entry time` };
+    }
+
     parsed.push({
+      movementType: movementParsed.value,
+      kurasStart: movementParsed.value === 'mixed' ? 'none' : kurasStartParsed.value,
+      kurasPeriods,
       qty,
       manualQty,
       atgQtyMode,
@@ -568,6 +602,9 @@ async function parseValidateCargoLoadLines(q, body, milestoneKey, scheduleTz, pa
     commodityId: p.commodityId,
     manualOverride: p.manualOverride ?? null,
     manualOverrideTankIds: p.overrideEntries.map((e) => e.tankId),
+    movementType: p.movementType,
+    kurasStart: p.kurasStart,
+    kurasPeriods: p.kurasPeriods,
   }));
   return { ok: true, lines, siCommodityOptions };
 }
@@ -649,6 +686,13 @@ function mapCargoLoadLineRow(row, tanks = null) {
     manualOverride: row.manual_override ?? null,
     commodityId:
       row.commodity_id != null && row.commodity_id !== '' ? String(row.commodity_id) : null,
+    movementType: row.movement_type ?? null,
+    movementTypeSource: row.movement_type_source || 'auto',
+    movementTypeReason: row.movement_type_reason ?? null,
+    movementTypeSetAt: row.movement_type_set_at ?? null,
+    kurasStartedAt: row.kuras_started_at ? new Date(row.kuras_started_at).toISOString() : null,
+    kurasStartSource: row.kuras_start_source || 'auto',
+    kurasStartReason: row.kuras_start_reason ?? null,
   };
   if (Array.isArray(tanks)) {
     base.tanks = tanks;
@@ -703,25 +747,43 @@ async function refreshOperationalProgressAfterCargoSave(q, operationId) {
   } catch (e) {
     console.error('[cargo-save] hourly progress refresh failed', { operationId, err: e?.message || e });
   }
+  try {
+    await retagKurasForOperation(q, operationId);
+  } catch (e) {
+    console.error('[cargo-save] kuras re-tag failed', { operationId, err: e?.message || e });
+  }
+  try {
+    await closeOpenStopOnCargoStart(q, operationId);
+  } catch (e) {
+    console.error('[cargo-save] no-flow close failed', { operationId, err: e?.message || e });
+  }
 }
 
 async function insertCargoLoadLines(client, operationalActivityId, lines, opts = {}) {
-  const { commodityType = 'Liquid', measurementBasis = 'mass' } = opts;
+  const { commodityType = 'Liquid', measurementBasis = 'mass', priorTags = new Map(), priorPeriods = new Map(), actorUserId = null } = opts;
   const enriched = await attachAtgMassSnapshots(client, lines, { commodityType, measurementBasis });
   const lineIds = [];
   const out = [];
   for (let i = 0; i < enriched.length; i++) {
     const ln = enriched[i];
+    const prior = priorTags.get(new Date(ln.startIso).toISOString());
+    const tag = resolveMovementTypeColumns(ln.movementType, prior, actorUserId);
+    const kuras = resolveKurasStartColumns(ln.kurasStart, prior, actorUserId);
     const ins = await client.query(
       `INSERT INTO operation_cargo_load_lines (
          operational_activity_id, line_order, qty, manual_qty, atg_qty_mode,
          started_at, ended_at, commodity_id,
-         atg_mass_delta, atg_mass_detail, atg_mass_computed_at, manual_override
+         atg_mass_delta, atg_mass_detail, atg_mass_computed_at, manual_override,
+         movement_type, movement_type_source, movement_type_reason, movement_type_set_by, movement_type_set_at,
+         kuras_started_at, kuras_start_source, kuras_start_reason, kuras_start_set_by, kuras_start_set_at
        )
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::numeric, $10::jsonb,
-         CASE WHEN $9::numeric IS NULL THEN NULL::timestamptz ELSE NOW() END, $11::jsonb)
+         CASE WHEN $9::numeric IS NULL THEN NULL::timestamptz ELSE NOW() END, $11::jsonb,
+         $12, $13, $14::jsonb, $15, $16, $17, $18, $19::jsonb, $20, $21)
        RETURNING id, line_order, qty, manual_qty, atg_qty_mode, started_at, ended_at, commodity_id,
-         atg_mass_delta, atg_mass_detail, atg_mass_computed_at, manual_override`,
+         atg_mass_delta, atg_mass_detail, atg_mass_computed_at, manual_override,
+         movement_type, movement_type_source, movement_type_reason, movement_type_set_at,
+         kuras_started_at, kuras_start_source, kuras_start_reason`,
       [
         operationalActivityId,
         ln.lineOrder ?? i + 1,
@@ -734,12 +796,24 @@ async function insertCargoLoadLines(client, operationalActivityId, lines, opts =
         ln.atgMassDelta,
         ln.atgMassDetail ? JSON.stringify(ln.atgMassDetail) : null,
         ln.manualOverride ? JSON.stringify(ln.manualOverride) : null,
+        tag.movementType,
+        tag.source,
+        tag.reason ? JSON.stringify(tag.reason) : null,
+        tag.setBy,
+        tag.setAt,
+        kuras.startedAt,
+        kuras.source,
+        kuras.reason ? JSON.stringify(kuras.reason) : null,
+        kuras.setBy,
+        kuras.setAt,
       ]
     );
     const loadLineId = Number(ins.rows[0].id);
     lineIds.push(loadLineId);
     await insertLoadLineTanks(client, loadLineId, ln.tankIds || []);
-    out.push(mapCargoLoadLineRow(ins.rows[0]));
+    const keptPeriods = ln.kurasPeriods === undefined ? priorPeriods.get(new Date(ln.startIso).toISOString()) || [] : ln.kurasPeriods;
+    const savedPeriods = await insertKurasPeriods(client, loadLineId, tag.movementType === 'mixed' ? keptPeriods : []);
+    out.push({ ...mapCargoLoadLineRow(ins.rows[0]), kurasPeriods: savedPeriods });
   }
   const tankMap = await fetchTanksForLoadLineIds(client, lineIds);
   return out.map((row, i) => {
@@ -749,10 +823,12 @@ async function insertCargoLoadLines(client, operationalActivityId, lines, opts =
 }
 
 async function replaceCargoLoadLines(client, operationalActivityId, lines, opts = {}) {
+  const priorTags = await loadPriorMovementTags(client, operationalActivityId);
+  const priorPeriods = await loadPriorKurasPeriods(client, operationalActivityId);
   await client.query(`DELETE FROM operation_cargo_load_lines WHERE operational_activity_id = $1`, [
     operationalActivityId,
   ]);
-  return insertCargoLoadLines(client, operationalActivityId, lines, opts);
+  return insertCargoLoadLines(client, operationalActivityId, lines, { ...opts, priorTags, priorPeriods });
 }
 
 async function loadOperationPortId(q, operationId) {
@@ -880,7 +956,9 @@ async function fetchCargoLoadLinesForActivityIds(q, activityIds, optionsById = n
   const r = await q.query(
     `SELECT id, operational_activity_id, line_order, qty, manual_qty, atg_qty_mode,
             started_at, ended_at, commodity_id,
-            atg_mass_delta, atg_mass_detail, atg_mass_computed_at, manual_override
+            atg_mass_delta, atg_mass_detail, atg_mass_computed_at, manual_override,
+            movement_type, movement_type_source, movement_type_reason, movement_type_set_at,
+            kuras_started_at, kuras_start_source, kuras_start_reason
      FROM operation_cargo_load_lines
      WHERE operational_activity_id = ANY($1::bigint[])
      ORDER BY operational_activity_id ASC, line_order ASC, id ASC`,
@@ -888,12 +966,13 @@ async function fetchCargoLoadLinesForActivityIds(q, activityIds, optionsById = n
   );
   const lineIds = r.rows.map((row) => Number(row.id));
   const tankMap = await fetchTanksForLoadLineIds(q, lineIds);
+  const periodMap = await loadKurasPeriodsByLine(q, lineIds);
   const map = new Map();
   for (const row of r.rows) {
     const aid = Number(row.operational_activity_id);
     if (!map.has(aid)) map.set(aid, []);
     const tanks = tankMap.get(Number(row.id)) || [];
-    let mapped = mapCargoLoadLineRow(row, tanks);
+    let mapped = { ...mapCargoLoadLineRow(row, tanks), kurasPeriods: periodMap.get(Number(row.id)) || [] };
     if (optionsById) {
       mapped = enrichCargoLoadLineCommodityDisplay(mapped, optionsById);
     }
@@ -1136,6 +1215,7 @@ router.post('/operations/:operationId/operational-activities', async (req, res) 
         savedLines = await insertCargoLoadLines(client, row.id, linePack.lines, {
           commodityType: commodityType || 'Liquid',
           measurementBasis,
+          actorUserId: req.userId ?? null,
         });
         savedLines = enrichCargoLoadLinesList(
           savedLines,
@@ -1358,6 +1438,7 @@ router.put('/operations/:operationId/operational-activities/:entryId', async (re
         savedLinesPut = await replaceCargoLoadLines(client, entryId, linePack.lines, {
           commodityType: commodityTypePut || 'Liquid',
           measurementBasis: measurementBasisPut,
+          actorUserId: req.userId ?? null,
         });
         savedLinesPut = enrichCargoLoadLinesList(
           savedLinesPut,
@@ -1864,12 +1945,28 @@ router.get('/operations/:operationId/activity-timeline', async (req, res) => {
                     'commodityShortName', sc.short_name,
                     'commodityName', sc.name,
                     'commodityGroup', sc.commodity_group,
+                    'movementType', l.movement_type,
+                    'movementTypeSource', l.movement_type_source,
+                    'movementTypeReason', l.movement_type_reason,
+                    'movementTypeSetAt', l.movement_type_set_at,
+                    'movementTypeSetByName', NULLIF(TRIM(COALESCE(mu.display_name, mu.username, '')), ''),
+                    'kurasStartedAt', l.kuras_started_at,
+                    'kurasStartSource', l.kuras_start_source,
+                    'kurasStartReason', l.kuras_start_reason,
+                    'kurasPeriods', COALESCE((
+                      SELECT jsonb_agg(
+                               jsonb_build_object('id', p.id, 'palka', p.palka, 'startAt', p.started_at, 'endAt', p.ended_at, 'qty', p.qty)
+                               ORDER BY p.started_at ASC, p.id ASC
+                             )
+                      FROM operation_cargo_kuras_periods p WHERE p.load_line_id = l.id
+                    ), '[]'::jsonb),
                     'tanks', COALESCE(lt.tanks_json, '[]'::jsonb)
                   )
                   ORDER BY l.line_order ASC, l.id ASC
                 ) AS lines_json
          FROM operation_cargo_load_lines l
          LEFT JOIN si_commodities sc ON sc.id = l.commodity_id AND sc.deleted_at IS NULL
+         LEFT JOIN users mu ON mu.id = l.movement_type_set_by
          LEFT JOIN LATERAL (
            SELECT jsonb_agg(
                     jsonb_build_object('id', t.id, 'code', t.code, 'name', t.name)
@@ -1989,6 +2086,23 @@ router.get('/operations/:operationId/activity-timeline', async (req, res) => {
           commodityShortName: l.commodityShortName ? String(l.commodityShortName).trim() : null,
           commodityName: l.commodityName ? String(l.commodityName).trim() : null,
           commodityGroup: l.commodityGroup ? String(l.commodityGroup).trim() : null,
+          movementType: l.movementType ?? null,
+          movementTypeSource: l.movementTypeSource || 'auto',
+          movementTypeReason: l.movementTypeReason ?? null,
+          movementTypeSetAt: l.movementTypeSetAt ?? null,
+          movementTypeSetByName: l.movementTypeSetByName ?? null,
+          kurasStartedAt: l.kurasStartedAt ? new Date(l.kurasStartedAt).toISOString() : null,
+          kurasStartSource: l.kurasStartSource || 'auto',
+          kurasStartReason: l.kurasStartReason ?? null,
+          kurasPeriods: Array.isArray(l.kurasPeriods)
+            ? l.kurasPeriods.map((p) => ({
+                id: String(p.id),
+                palka: p.palka,
+                startAt: p.startAt ? new Date(p.startAt).toISOString() : null,
+                endAt: p.endAt ? new Date(p.endAt).toISOString() : null,
+                qty: p.qty != null ? Number(p.qty) : null,
+              }))
+            : [],
         };
       });
       const unionFromLines = unionTanksFromLines(cargoLoadLines);

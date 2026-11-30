@@ -35,6 +35,13 @@ import OperationActivityTimeline from './OperationActivityTimeline'
 import CargoOverrideBlock from './CargoOverrideBlock'
 import DropdownSearchSelect from './DropdownSearchSelect'
 import CargoEntryHourlyPanel from './CargoEntryHourlyPanel'
+import CargoMovementTypeField from './CargoMovementTypeField'
+import NoFlowLogPanel from './noflow/NoFlowLogPanel.jsx'
+import { movementDraftFromLine } from '../utils/kurasMovementReason.js'
+import { kurasStartDraftFromLine, kurasStartPayload } from '../utils/kurasStart.js'
+import CargoMixedPeriods from './CargoMixedPeriods'
+import { emptyPeriod, hasPeriodErrors, kurasPeriodsDraftFromLine, kurasPeriodsPayload, validatePeriods } from '../utils/kurasPeriods.js'
+import CargoKurasStartField from './CargoKurasStartField'
 import {
   collectCargoLoadLines,
   detectCargoSiQtyMismatch,
@@ -177,6 +184,9 @@ function defaultCargoLineDraft(getEnd, activityStartLocal, tankIds = [], commodi
     tankIds: normalizeDraftTankIds(tankIds),
     commodityId: commodityId != null ? String(commodityId) : '',
     persistedCommodityId: null,
+    movementType: 'auto',
+    persistedMovement: null,
+    kurasPeriods: [],
   }
 }
 
@@ -352,6 +362,9 @@ export default function OperationalMilestoneWorkspace({
               qtyTouched: true,
               tankIds: lineTankIds,
               ...commodityDraftFromPersistedLoadLine(l),
+              ...movementDraftFromLine(l),
+              ...kurasStartDraftFromLine(l, isoOrDatetimeToLocal),
+              ...kurasPeriodsDraftFromLine(l, isoOrDatetimeToLocal),
             }
           })
         )
@@ -520,6 +533,9 @@ export default function OperationalMilestoneWorkspace({
                   : fallbackTankIds
               ),
               ...commodityDraftFromPersistedLoadLine(l),
+              ...movementDraftFromLine(l),
+              ...kurasStartDraftFromLine(l, isoOrDatetimeToLocal),
+              ...kurasPeriodsDraftFromLine(l, isoOrDatetimeToLocal),
             }))
           )
         } else if (commodityType === 'Liquid' && useApi) {
@@ -1181,6 +1197,17 @@ export default function OperationalMilestoneWorkspace({
           if (showCommodityPicker && !lineCommodityId) {
             return { error: t('cargoOpsLineCommodityRequired', { n: i + 1 }) }
           }
+          const kurasStartPick = kurasStartPayload(li, (v) => normalizeForApi(v, tz))
+          if (kurasStartPick.error) return { error: t(kurasStartPick.error, { n: i + 1 }) }
+          let kurasPeriods
+          if (li.movementType === 'mixed') {
+            const rows = Array.isArray(li.kurasPeriods) ? li.kurasPeriods : []
+            if (rows.length === 0) return { error: t('cargoOpsMixedNeedsPalka', { n: i + 1 }) }
+            const entryQty = Number(li.qty) > 0 ? Number(li.qty) : Number(li.manualQty) > 0 ? Number(li.manualQty) : null
+            const problems = validatePeriods(rows, { entryStart: li.start || '', entryEnd: li.end || '', entryQty })
+            if (hasPeriodErrors(problems)) return { error: t('cargoOpsMixedInvalid', { n: i + 1 }) }
+            kurasPeriods = kurasPeriodsPayload(rows, (v) => normalizeForApi(v, tz))
+          }
           built.push({
             qty: mq,
             manualQty: isMixed ? manualQty : null,
@@ -1195,6 +1222,10 @@ export default function OperationalMilestoneWorkspace({
             commodityId: lineCommodityId || null,
             overrideOn,
             overrideNote,
+            movementType: li.movementType || 'auto',
+            // Normal says there was no kuras at all, so no kuras start is looked for
+            kurasStart: li.movementType === 'normal' ? 'none' : kurasStartPick.value,
+            kurasPeriods,
           })
         }
         built.sort((a, b) => a._sort - b._sort || a._i - b._i)
@@ -1212,8 +1243,10 @@ export default function OperationalMilestoneWorkspace({
           }
         }
         const cargoLoadLines = built.map(
-          ({ qty, manualQty, atgQtyMode, startIso, endIso, tankIds, commodityId, overrideOn, overrideNote }) => {
-          const row = { startAt: startIso, atgQtyMode: atgQtyMode || 'auto' }
+          ({ qty, manualQty, atgQtyMode, startIso, endIso, tankIds, commodityId, overrideOn, overrideNote, movementType, kurasStart, kurasPeriods }) => {
+          const row = { startAt: startIso, atgQtyMode: atgQtyMode || 'auto', movementType }
+          if (kurasStart !== undefined) row.kurasStart = kurasStart
+          if (kurasPeriods !== undefined) row.kurasPeriods = kurasPeriods
           if (endIso) row.endAt = endIso
           else row.endAt = null
           if (qty != null) row.qty = qty
@@ -1572,6 +1605,9 @@ export default function OperationalMilestoneWorkspace({
               cargoSiMetricLabel={cargoSiMetricCode ?? cargoSiMetricName ?? null}
               liveCargoProgress={liveCargoProgress}
             />
+            {useApi && operationId ? (
+              <NoFlowLogPanel key={activityLogRefresh} operationId={operationId} scheduleTimezone={tz} />
+            ) : null}
             {formModalOpen ? (
               <StickyFormOverlay onClose={() => { setFormModalOpen(false); setEditingEntryId(null) }}>
                 <div className="modal modal--wide" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Operational form">
@@ -2050,6 +2086,34 @@ export default function OperationalMilestoneWorkspace({
                               </strong>
                             </span>
                           </div>
+
+                          <CargoMovementTypeField
+                            id={`op-cargo-movement-${lr.key}`}
+                            draft={row}
+                            allowMixed
+                            onChange={(movementType) =>
+                              updateCargoLineDraft(
+                                lr.key,
+                                movementType === 'mixed' && !(row.kurasPeriods || []).length
+                                  ? { movementType, kurasPeriods: [emptyPeriod(row.start || '')] }
+                                  : { movementType },
+                              )
+                            }
+                          />
+                          {row.movementType === 'mixed' ? (
+                            <CargoMixedPeriods
+                              idPrefix={`op-cargo-mixed-${lr.key}`}
+                              draft={row}
+                              onChange={(patch) => updateCargoLineDraft(lr.key, patch)}
+                              formatEntryTime={(v) => (v ? v.replace('T', ' ').slice(5, 16) : '')}
+                            />
+                          ) : null}
+                          <CargoKurasStartField
+                            id={`op-cargo-kuras-start-${lr.key}`}
+                            draft={row}
+                            movementType={row.movementType || 'auto'}
+                            onChange={(patch) => updateCargoLineDraft(lr.key, patch)}
+                          />
 
                           {useCargoSessionMode && row.start ? (
                             <CargoEntryHourlyPanel

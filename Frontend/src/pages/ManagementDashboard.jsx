@@ -15,6 +15,7 @@ import {
   fetchManagementCargoRates,
 } from '../api/operations'
 import WidgetDetailModal from '../components/WidgetDetailModal'
+import DashboardLoading from '../components/dashboard/DashboardLoading.jsx'
 import FlowPill from '../components/FlowPill'
 import ProductDetailModal from '../components/dashboard/ProductDetailModal'
 import ThroughputCargoEntries from '../components/dashboard/ThroughputCargoEntries'
@@ -24,11 +25,10 @@ import { computeCommodityFlow, sliceMovedQty } from '../utils/managementDashboar
 import { cargoMovementEntriesForSlice } from '../utils/cargoMovementEntries'
 import { mergeCargoRatesIntoRow } from '../utils/managementDashboardCargoRate'
 import { aggregateByProduct, productSliceFlowRate, voyagesForProduct } from '../utils/managementDashboardProduct'
-import {
-  cargoDoneToSailDisplayHours,
-  cargoDoneToSailFromTimeline,
-  idleHoursAtBerth,
-} from '../utils/managementDashboardCargoDone'
+import { cargoDoneToSailFromTimeline } from '../utils/managementDashboardCargoDone'
+import { buildBerthHourSegments } from '../utils/managementDashboardBerthHours'
+import { dashboardWindowToRange } from '../utils/noFlowReportView'
+import StopHoursCard from '../components/dashboard/StopHoursCard'
 import {
   cargoOperationWindowStartAt,
   computeBerthToStartCargoHours,
@@ -107,6 +107,17 @@ function periodWindow(key, opts = {}, now = new Date()) {
 
 const TIMELINE_FETCH_CONCURRENCY = 8
 
+const WAIT_LONG_H = 7 * 24
+const WF_EXPLAIN = {
+  wait: 'Arrival (TA) to berthing (TB).',
+  pre: 'Berthing to the first cargo start.',
+  ops: 'Cargo window of the entries (first start to last end), minus the Stopped and No reason yet hours.',
+  stopped: 'Stops with a reason recorded during the cargo window.',
+  noreason: 'Gaps between entries and flat ATG runs, at least the port minimum, that still need a reason.',
+  idle: 'The rest of the berth time: berth minus before-cargo, cargo window and cargo done to sailed.',
+  post: 'Last cargo end to sail off.',
+}
+
 /** @template T @template R @param {T[]} items @param {number} limit @param {(item: T) => Promise<R>} fn */
 async function mapPool(items, limit, fn) {
   const results = new Array(items.length)
@@ -142,6 +153,7 @@ function toRow(o, detail, timelineEvents) {
   const opsDoneOrCo = ms(o.operationsCompletedAt || o.castOffAt)
   return {
     id: o.id, code: o.jettyOperationCode, vessel: o.vesselName, purpose: o.purpose,
+    masterVesselId: o.masterVesselId ?? null, masterVesselName: o.masterVesselName ?? null,
     status: o.status, jetty: o.jettyName,
     commodity: o.commodityShortDisplay || o.commodityDisplay || o.commodity,
     totalQtyDisplay: o.totalQtyDisplay || null,
@@ -179,12 +191,14 @@ export default function ManagementDashboard() {
   const timelinesRef = useRef(timelinesByOpId)
   timelinesRef.current = timelinesByOpId
   const [loading, setLoading] = useState(true)
+  const [loadStep, setLoadStep] = useState({ stage: 'ops', done: 0, total: 0 })
   const [error, setError] = useState(null)
   const [period, setPeriod] = useState('d30')
   const [monthPick, setMonthPick] = useState('') // 'YYYY-MM' — selecting one switches period to 'monthPick'
   const [rangeFrom, setRangeFrom] = useState('')
   const [rangeTo, setRangeTo] = useState('') // both set → period 'custom'
   const [purpose, setPurpose] = useState('All')
+  const [voyageGroupBy, setVoyageGroupBy] = useState('voyage')
   const [activeModal, setActiveModal] = useState(null)
   const [productDetail, setProductDetail] = useState(null)
   const [cargoRatesByOpId, setCargoRatesByOpId] = useState({})
@@ -195,6 +209,7 @@ export default function ManagementDashboard() {
       setLoading(true)
       setError(null)
       setCargoRatesByOpId({})
+      setLoadStep({ stage: 'ops', done: 0, total: 0 })
       try {
         const list = await fetchOperations()
         if (cancelled) return
@@ -204,25 +219,34 @@ export default function ManagementDashboard() {
         if (sailedForRates.length) {
           const mergedRates = {}
           const CHUNK = 50
+          const chunks = Math.ceil(sailedForRates.length / CHUNK)
+          setLoadStep({ stage: 'rates', done: 0, total: chunks })
           for (let i = 0; i < sailedForRates.length; i += CHUNK) {
             const chunk = sailedForRates.slice(i, i + CHUNK)
             const rateRes = await fetchManagementCargoRates(chunk).catch(() => ({ rates: {} }))
             if (cancelled) return
             Object.assign(mergedRates, rateRes?.rates || {})
+            setLoadStep({ stage: 'rates', done: i / CHUNK + 1, total: chunks })
           }
           if (!cancelled) setCargoRatesByOpId(mergedRates)
         }
         // fetch phase detail for sailed + live ops (bounded)
         const ids = arr.filter((o) => o.status !== 'PENDING').map((o) => o.id).slice(0, 60)
+        let actsDone = 0
+        setLoadStep({ stage: 'acts', done: 0, total: ids.length })
         const pairs = await Promise.all(
           ids.map(async (id) => {
             const oa = await fetchOperationalActivities(id).catch(() => ({ entries: [] }))
+            if (!cancelled) setLoadStep({ stage: 'acts', done: ++actsDone, total: ids.length })
             return [id, { acts: (oa && oa.entries) || [] }]
           })
         )
         const sailedIds = arr.filter((o) => o.status === 'SAILED').map((o) => o.id)
+        let timelinesDone = 0
+        setLoadStep({ stage: 'timelines', done: 0, total: sailedIds.length })
         const timelinePairs = await mapPool(sailedIds, TIMELINE_FETCH_CONCURRENCY, async (id) => {
           const res = await fetchActivityTimeline(id).catch(() => ({ events: [] }))
+          if (!cancelled) setLoadStep({ stage: 'timelines', done: ++timelinesDone, total: sailedIds.length })
           return [id, (res && res.events) || []]
         })
         if (!cancelled) {
@@ -271,6 +295,7 @@ export default function ManagementDashboard() {
     () => periodWindow(period, { month: monthPick, from: rangeFrom, to: rangeTo }),
     [period, monthPick, rangeFrom, rangeTo]
   )
+  const stopRange = useMemo(() => dashboardWindowToRange(win), [win])
   /** Sailed off (Clearance Sailed at) in period — cohort for flow KPIs and By commodity */
   const inWinSailedOff = (r, w) =>
     !w || w.start == null || (ms(r.castOff) >= w.start && ms(r.castOff) < w.end)
@@ -337,27 +362,10 @@ export default function ManagementDashboard() {
   }, [filtered, snap])
 
   // waterfall on current-window sailed voyages
-  const wf = useMemo(() => {
-    const dd = cur.sailedRows.filter((r) => r.berth)
-    const avg = (f) => {
-      const a = dd.map(f).filter((x) => x != null)
-      return a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0
-    }
-    const wait = avg((r) => r.wait)
-    const berth = avg((r) => r.berth)
-    const pre = avg((r) => r.pre)
-    const opsH = avg((r) => r.opsH)
-    const idle = avg(idleHoursAtBerth)
-    const cargoDone = avg(cargoDoneToSailDisplayHours)
-    const segs = [
-      { n: 'Anchorage wait (TA→TB)', v: wait, cls: 'wf-wait', getVal: (r) => r.wait },
-      { n: 'Berth → start cargo', v: pre, cls: 'wf-pre', getVal: (r) => r.pre },
-      { n: 'Cargo operations', v: opsH, cls: purpose === 'Loading' ? 'wf-load' : purpose === 'Unloading' ? 'wf-disch' : 'wf-ops', getVal: (r) => r.opsH },
-      { n: 'Idle / delays at berth', v: idle, cls: 'wf-idle', getVal: idleHoursAtBerth },
-      { n: 'Cargo done → sailed off', v: cargoDone, cls: 'wf-post', getVal: cargoDoneToSailDisplayHours },
-    ]
-    return { segs, total: segs.reduce((s, x) => s + x.v, 0), n: dd.length, opsShare: berth ? (opsH / (wait + berth)) * 100 : null, dd }
-  }, [cur, purpose])
+  const wf = useMemo(
+    () => buildBerthHourSegments(cur.sailedRows.filter((r) => r.berth), { purpose, split: true }),
+    [cur, purpose]
+  )
 
   const leagues = useMemo(() => {
     const dd = cur.sailedRows.filter((r) => r.berth)
@@ -617,21 +625,47 @@ export default function ManagementDashboard() {
       })
       .map((r) => ({ ...r, phaseH: seg.getVal(r) }))
       .sort((a, b) => b.phaseH - a.phaseH)
+    const vals = rows.map((r) => r.phaseH).sort((x, y) => x - y)
+    const mid = Math.floor(vals.length / 2)
+    const median = vals.length ? (vals.length % 2 ? vals[mid] : (vals[mid - 1] + vals[mid]) / 2) : null
+    const share = wf.total > 0 ? (seg.v / wf.total) * 100 : null
+    const isWait = seg.key === 'wait'
+    const long = isWait ? rows.filter((r) => r.phaseH > WAIT_LONG_H) : []
+    const longShare = long.length && seg.v > 0
+      ? (long.reduce((t, r) => t + r.phaseH, 0) / rows.length / seg.v) * 100
+      : null
+    const note = long.length
+      ? ` ${long.length} voyage${long.length > 1 ? 's' : ''} above 7 days (⚠) make up ${fmt(longShare, 0)}% of the average.`
+      : ''
+    const stopCount = seg.key === 'stopped'
+      ? (r) => r.recordedStopCount
+      : seg.key === 'noreason'
+        ? (r) => r.unexplainedCount
+        : null
+    const columns = [
+      { label: 'Vessel', cell: (r) => <>{r.vessel}{r.jetty ? <span className="text-steel"> · {r.jetty}</span> : null}</> },
+      {
+        label: `${seg.n} (h)`,
+        cell: (r) => `${fmt(r.phaseH, 1)}${isWait && r.phaseH > WAIT_LONG_H ? ' ⚠' : ''}`,
+        align: 'right',
+      },
+      ...(stopCount ? [{ label: 'Stops', cell: (r) => String(stopCount(r) ?? 0), align: 'right' }] : []),
+      { label: 'Berth h', cell: (r) => fmt(r.berth, 1), align: 'right' },
+      { label: 'Wait h', cell: (r) => fmt(r.wait, 1), align: 'right' },
+      { label: 'Sailed off', cell: (r) => fmtDate(r.castOff) },
+    ]
     setActiveModal({
       title: `${seg.n} — avg ${fmt(seg.v, 1)} h`,
-      subtitle: `${rows.length} of ${wf.n} voyages with this phase logged`,
+      subtitle: `${WF_EXPLAIN[seg.key] || ''}${note} ${rows.length} of ${wf.n} voyages have this phase.`.trim(),
       footer: flowFooter,
       stats: [
         { label: 'Average', value: `${fmt(seg.v, 1)} h` },
+        { label: 'Median', value: median == null ? '—' : `${fmt(median, 1)} h` },
+        { label: 'Longest', value: vals.length ? `${fmt(vals[vals.length - 1], 1)} h` : '—' },
         { label: 'Voyages', value: String(rows.length) },
+        { label: 'Share of stay', value: share == null ? '—' : `${fmt(share, 0)}%` },
       ],
-      columns: [
-        { label: 'Vessel', cell: (r) => r.vessel },
-        { label: 'Phase h', cell: (r) => fmt(r.phaseH, 1), align: 'right' },
-        { label: 'Berth h', cell: (r) => fmt(r.berth, 1), align: 'right' },
-        { label: 'Wait h', cell: (r) => fmt(r.wait, 1), align: 'right' },
-        { label: 'Sailed off', cell: (r) => fmtDate(r.castOff) },
-      ],
+      columns,
       rows,
     })
   }, [wf, flowFooter])
@@ -854,7 +888,7 @@ export default function ManagementDashboard() {
       </div>
 
       {error ? <p className="allocation-page__intro" role="alert" style={{ color: 'var(--color-danger,#c00)' }}>{error}</p> : null}
-      {loading ? <p className="text-steel">Loading operations…</p> : (
+      {loading ? <DashboardLoading {...loadStep} /> : (
         <>
           <div className="mgmt-kpis">
             {kpiTiles.map((t) => (
@@ -926,7 +960,7 @@ export default function ManagementDashboard() {
                         onClick={() => openWfDetail(s)}
                         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openWfDetail(s) } }}
                       >
-                        <i className={`mgmt-sw ${s.cls}`} />{s.n} · <b>{fmt(s.v, 1)} h</b>
+                        <i className={`mgmt-sw ${s.cls}`} />{s.n} · <b>{fmt(s.v, 1)} h</b>{s.med != null ? <> avg · median <b>{fmt(s.med, 1)} h</b></> : null}
                       </span>
                     ))}
                   </div>
@@ -965,10 +999,24 @@ export default function ManagementDashboard() {
             </section>
           </div>
 
+          <StopHoursCard range={stopRange} purpose={purpose} />
+
           <section className="card mgmt-sec">
-            <h2 className="card__title">By Voyage</h2>
+            <div className="mgmt-voyage-head">
+              <h2 className="card__title">{voyageGroupBy === 'vessel' ? 'By Vessel' : 'By Voyage'}</h2>
+              <div className="mgmt-seg" role="group" aria-label="Group voyages">
+                {[['voyage', 'By voyage'], ['vessel', 'By vessel']].map(([k, label]) => (
+                  <button key={k} type="button" className={voyageGroupBy === k ? 'on' : ''} aria-pressed={voyageGroupBy === k} onClick={() => setVoyageGroupBy(k)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <p className="text-steel mgmt-sub">
-              Sailed voyages in period + vessels alongside as of {snapLabel} · click a metric for its calculation
+              Sailed voyages in period + vessels alongside as of {snapLabel} ·{' '}
+              {voyageGroupBy === 'vessel'
+                ? 'one row per vessel, loading and unloading together · click a vessel for its voyages'
+                : 'click a metric for its calculation'}
             </p>
             <VoyageDrilldownTable
               rows={tableRows}
@@ -976,6 +1024,8 @@ export default function ManagementDashboard() {
               timelinesByOpId={timelinesByOpId}
               showIncoming={showProductIncoming}
               showOutgoing={showProductOutgoing}
+              breakdown
+              groupBy={voyageGroupBy}
             />
           </section>
 

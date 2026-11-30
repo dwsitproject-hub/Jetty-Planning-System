@@ -802,10 +802,8 @@
 .mgmt-rate-toggle button.is-on{background:#E6F1FB;color:#0C447C}
 .mgmt-rate-legend{display:grid;grid-template-columns:repeat(2,auto);gap:2px 12px;justify-content:center;margin-top:6px;font-size:10.5px;font-weight:400;color:var(--color-text-steel,#5B6675);text-align:left;white-space:nowrap}
 .mgmt-rate-legend b{font-weight:600;color:var(--color-text,#1F2A37)}
-.mgmt-rate-legend--line{grid-template-columns:auto}
 .mgmt-rate-legend__line,.mgmt-rate-legend__dash{display:inline-block;width:14px;margin-right:4px;vertical-align:3px}
-.mgmt-rate-legend__line{height:2px;background:#185FA5}
-.mgmt-rate-legend__dash{border-top:1.5px dashed #185FA5}
+.mgmt-rate-legend__dash{border-top:1.5px dashed #5B6675}
 .mgmt-rate-legend__note{font-size:10.5px;font-weight:400;color:#8B94A1;margin-top:4px}
 .mgmt-rate-swatch{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 .mgmt-rate-empty{font-size:12px}
@@ -819,11 +817,11 @@
 .mgmt-rate-list__row{display:grid;grid-template-columns:82px 40px 32px;gap:4px;white-space:nowrap}
 .mgmt-rate-list__total{border-top:1px solid var(--mg-track);margin-top:2px;padding-top:1px;color:var(--color-text-steel,#5B6675)}
 .mgmt-rate-spark{display:block;overflow:visible}
-.mgmt-rate-spark__line{fill:none;stroke:#185FA5;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round}
-.mgmt-rate-spark__area{fill:#378ADD;opacity:.12}
+.mgmt-rate-spark__line{fill:none;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round}
+.mgmt-rate-spark__area{opacity:.2}
 .mgmt-rate-spark__noflow{fill:#B4B2A9;opacity:.22}
-.mgmt-rate-spark__fast{stroke:#185FA5;stroke-dasharray:3 3;opacity:.7}
-.mgmt-rate-spark__fast-lbl{font-size:10px;fill:#185FA5}
+.mgmt-rate-spark__fast{stroke:#5B6675;stroke-dasharray:3 3;opacity:.7}
+.mgmt-rate-spark__fast-lbl{font-size:10px;fill:#5B6675}
 .mgmt-rate-spark__grid{stroke:#E3E5E1}
 .mgmt-rate-spark__tick{font-size:10px;fill:#8B94A1}
 .mgmt-rate-breakdown{position:sticky;left:14px;max-width:min(620px,calc(100vw - 140px))}
@@ -835,3 +833,90 @@
 .mgmt-rate-breakdown__track{display:block;width:180px;height:10px;background:var(--mg-track);border-radius:3px;overflow:hidden}
 .mgmt-rate-breakdown__track span{display:block;height:100%}
 .mgmt-rate-breakdown__row--track{grid-template-columns:150px 180px 64px 44px}
+.wf-stop{background:repeating-linear-gradient(135deg,var(--mg-crit) 0 4px,#8f1e18 4px 8px)}
+.wf-noreason{background:#8b8a85;opacity:.6}
+.wf-idle--soft{background:var(--mg-warn);opacity:.55}
+
+/* By Voyage card — By voyage / By vessel switch and vessel rows */
+.mgmt-voyage-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.mgmt-vessel-row{cursor:pointer}
+.mgmt-vessel-row:hover td,.mgmt-vessel-row--open td{background:var(--color-bg-subtle,#F5F7FA)}
+.mgmt-vessel-row:focus-visible{outline:2px solid var(--mg-brand);outline-offset:-2px}
+.mgmt-vessel-row__caret{display:inline-block;width:14px;color:var(--color-text-steel,#5B6675)}
+.mgmt-vessel-row__voyages>td{padding:8px 8px 12px 22px;background:var(--color-bg-subtle,#F5F7FA)}
+.mgmt-vessel-row__voyages .mgmt-product-block{margin:0}
+
+/* By vessel — compact fleet summary strip */
+.mgmt-vsum{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1px;margin:0 0 10px;border:1px solid var(--color-border-medium,#d1d5db);border-radius:8px;overflow:hidden;background:var(--color-border-medium,#d1d5db)}
+.mgmt-vsum__tile{background:var(--color-bg-white,#fff);padding:6px 12px;min-width:0}
+.mgmt-vsum__lbl{display:block;font-size:10px;letter-spacing:.08em;text-transform:uppercase;font-weight:700;color:var(--color-text-steel,#5B6675);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mgmt-vsum__val{display:block;font-size:17px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.25}
+.mgmt-vsum__unit{font-size:11px;font-weight:500;color:var(--color-text-steel,#5B6675)}
+@media (max-width:760px){.mgmt-vsum{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+/* By vessel — in-cell visuals */
+.mgmt-vbar{position:relative;display:block;min-width:110px;padding:3px 6px;text-align:right}
+.mgmt-vbar__fill{position:absolute;left:0;top:2px;bottom:2px;border-radius:3px;background:var(--mg-brand);opacity:.2}
+.mgmt-vbar__num{position:relative;font-variant-numeric:tabular-nums}
+.mgmt-vrange{display:block;min-width:120px}
+.mgmt-vrange__val{display:block;font-variant-numeric:tabular-nums}
+.mgmt-vrange__track{position:relative;display:block;height:6px;margin-top:3px;border-radius:3px;background:var(--mg-track)}
+.mgmt-vrange__line{position:absolute;top:2px;height:2px;border-radius:1px;background:var(--mg-post)}
+.mgmt-vrange__dot{position:absolute;top:-1px;width:8px;height:8px;margin-left:-4px;border-radius:50%;background:var(--mg-brand)}
+.mgmt-vdot{display:inline-block;width:8px;height:8px;margin-left:6px;border-radius:50%;background:var(--mg-ok);vertical-align:1px}
+.mgmt-vessel-note{margin:8px 0 0}
+
+/* By vessel — drill-down */
+.mgmt-vdetail__stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 16px;margin:0 0 14px}
+.mgmt-vdetail__stat dt{font-size:10px;letter-spacing:.06em;text-transform:uppercase;font-weight:700;color:var(--color-text-steel,#5B6675)}
+.mgmt-vdetail__stat dd{margin:1px 0 0;font-size:13px;font-weight:600}
+.mgmt-vdetail__charts{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:20px;margin-bottom:14px}
+@media (max-width:900px){.mgmt-vdetail__charts{grid-template-columns:minmax(0,1fr)}}
+.mgmt-vchart__title{margin:0 0 8px;font-size:12.5px;font-weight:700}
+.mgmt-vtime__row{display:grid;grid-template-columns:128px minmax(0,1fr) 52px;align-items:center;gap:8px;margin-bottom:5px}
+.mgmt-vtime__lbl{font-size:11.5px;white-space:nowrap}
+.mgmt-vtime__purpose{margin-left:5px;padding:0 4px;border-radius:3px;font-size:9px;font-weight:700;color:#fff}
+.mgmt-vtime__track{display:block;height:14px;border-radius:3px;background:var(--mg-track)}
+.mgmt-vtime__bar{display:flex;height:100%;border-radius:3px;overflow:hidden}
+.mgmt-vtime__seg{display:block;min-width:2px}
+.mgmt-vtime__tot{font-size:11.5px;font-variant-numeric:tabular-nums;text-align:right}
+.mgmt-vspeed{position:relative;display:flex;align-items:flex-end;gap:6px;height:112px;overflow-x:auto}
+.mgmt-vspeed__col{flex:1 0 34px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%}
+.mgmt-vspeed__val{font-size:10.5px;font-variant-numeric:tabular-nums;color:var(--color-text-steel,#5B6675)}
+.mgmt-vspeed__bar{display:block;width:70%;max-width:26px;border-radius:3px 3px 0 0}
+.mgmt-vspeed__date{font-size:10px;line-height:14px;color:var(--color-text-steel,#5B6675);white-space:nowrap}
+.mgmt-vspeed__avg{position:absolute;left:0;right:0;height:0;border-top:1.5px dashed var(--mg-crit);pointer-events:none}
+.mgmt-vspeed__avg-key{display:inline-block;width:14px;margin-right:5px;border-top:1.5px dashed var(--mg-crit);vertical-align:3px}
+/* By vessel — fixed layout so an opened row's wide voyage table scrolls inside the card */
+.mgmt-vessel-table{table-layout:fixed;width:100%}
+.mgmt-vessel-table thead th:nth-child(1){width:32%}
+.mgmt-vessel-table thead th:nth-child(2){width:10%}
+.mgmt-vessel-table thead th:nth-child(3){width:20%}
+.mgmt-vessel-table thead th:nth-child(4),.mgmt-vessel-table thead th:nth-child(5){width:19%}
+.mgmt-vessel-row__voyages>td{overflow:hidden}
+
+/* Loading screen: progress bar + page outline with a soft shimmer */
+.mgmt-loading__head{display:flex;align-items:center;gap:12px;margin:4px 0 8px;font-size:14px}
+.mgmt-loading__sub{display:block;font-size:12px}
+.mgmt-loading__spinner{flex:none;width:22px;height:22px;border-radius:50%;border:3px solid var(--mg-track);border-top-color:var(--mg-brand);animation:mgmt-spin .8s linear infinite}
+.mgmt-loading__bar{height:4px;margin-bottom:16px;border-radius:2px;background:var(--mg-track);overflow:hidden}
+.mgmt-loading__bar span{display:block;height:100%;border-radius:2px;background:var(--mg-brand);transition:width .4s ease}
+.mgmt-skel{display:block;max-width:100%;border-radius:4px;background:linear-gradient(90deg,var(--mg-track) 25%,#F7F8F5 50%,var(--mg-track) 75%);background-size:200% 100%;animation:mgmt-shimmer 1.4s ease-in-out infinite}
+.mgmt-rate-skel{width:120px;height:34px}
+@keyframes mgmt-spin{to{transform:rotate(360deg)}}
+@keyframes mgmt-shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
+@media (prefers-reduced-motion:reduce){.mgmt-loading__spinner,.mgmt-skel{animation:none}.mgmt-loading__bar span{transition:none}}
+
+/* Movement type tags (Normal / Kuras / Mixed) in dashboard tables */
+.mgmt-move-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.mgmt-move-tag--normal { background: #dcfce7; color: #166534; }
+.mgmt-move-tag--kuras { background: #fef3c7; color: #92400e; }
+.mgmt-move-tag--mixed { background: #ffedd5; color: #9a3412; }

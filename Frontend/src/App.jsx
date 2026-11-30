@@ -37,11 +37,14 @@ import Reporting from './pages/Reporting'
 import DailyActivitiesReport from './pages/DailyActivitiesReport'
 import VesselReport from './pages/VesselReport'
 import CargoMovementReport from './pages/CargoMovementReport'
+import StopsDelaysReport from './pages/StopsDelaysReport'
 import Master from './pages/Master'
 import MasterPort from './pages/MasterPort'
 import MasterJetty from './pages/MasterJetty'
 import MasterJettyLayout from './pages/MasterJettyLayout'
 import MasterTanks from './pages/MasterTanks'
+import MasterKurasRules from './pages/MasterKurasRules'
+import MasterNoFlowReasons from './pages/MasterNoFlowReasons'
 import MasterVessel from './pages/MasterVessel'
 import MasterCompany from './pages/MasterCompany'
 import TankFarm from './pages/TankFarm'
@@ -197,12 +200,15 @@ function App() {
                   <Route path="/reporting/daily-activities" element={<DailyActivitiesReport />} />
                   <Route path="/reporting/vessel" element={<VesselReport />} />
                   <Route path="/reporting/cargo-movement" element={<CargoMovementReport />} />
+                  <Route path="/reporting/stops-delays" element={<StopsDelaysReport />} />
                   <Route path="/demurrage-risk-calculator" element={<DemurrageRiskCalculator />} />
                   <Route path="/master" element={<Master />} />
                   <Route path="/master/port" element={<MasterPort />} />
                   <Route path="/master/jetty" element={<MasterJetty />} />
                   <Route path="/master/jetty-layout" element={<MasterJettyLayout />} />
                   <Route path="/master/tanks" element={<MasterTanks />} />
+                  <Route path="/master/kuras-rules" element={<MasterKurasRules />} />
+                  <Route path="/master/no-flow-reasons" element={<MasterNoFlowReasons />} />
                   <Route path="/master/vessel" element={<MasterVessel />} />
                   <Route path="/master/company" element={<MasterCompany />} />
                   <Route path="/tank-farm" element={<TankFarm />} />
