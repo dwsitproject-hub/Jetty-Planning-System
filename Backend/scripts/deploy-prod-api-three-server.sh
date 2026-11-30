@@ -59,11 +59,26 @@ checkout_deploy_ref() {
   git log -1 --oneline
 }
 
+wait_for_api() {
+  local tries="${JPS_API_WAIT_TRIES:-30}"
+  local i
+  for ((i = 1; i <= tries; i++)); do
+    if curl -fsS -o /dev/null "http://127.0.0.1:${API_PORT}/health"; then
+      return 0
+    fi
+    echo "Waiting for API to accept connections (${i}/${tries})..."
+    sleep 2
+  done
+  echo "API did not become healthy in time; check: docker logs --tail 50 jps-api" >&2
+  return 1
+}
+
 rebuild_api() {
   require_env_file
   compose build --no-cache jps-api
   compose up -d jps-api
   compose ps
+  wait_for_api
   compose logs --tail=25 jps-api
   curl -sS "http://127.0.0.1:${API_PORT}/health"
   echo
