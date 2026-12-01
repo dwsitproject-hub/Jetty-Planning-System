@@ -1,0 +1,46 @@
+# JPS frontend node: production Zone A, Zone B, staging and DR. Browser /api goes through this nginx to BOTH backend nodes.
+#
+#   export JPS_FE_IMAGE=<registry>/jps-fe:<tag>   JPS_SUBNET=192.168.251.0/24   JPS_BIND_IP=<this node's private IP>
+#   export BACKEND_SERVERS=jps-be-a.int:3000,jps-be-b.int:3000     # both backend nodes, by DNS name
+#   export JETTY_LIVE_HTTP=jps-live.int:3081 JETTY_LIVE_WS=jps-live.int:9999   # must resolve from this node
+#   docker compose -f deploy/ha/docker-compose.ha.frontend.yml up -d
+name: jps-fe
+
+services:
+  jps-fe:
+    image: ${JPS_FE_IMAGE:?set JPS_FE_IMAGE to the image to run}
+    restart: unless-stopped
+    environment:
+      BACKEND_SERVERS: ${BACKEND_SERVERS:?set BACKEND_SERVERS to host:port,host:port}
+      JETTY_LIVE_HTTP: ${JETTY_LIVE_HTTP:?set JETTY_LIVE_HTTP to host:port of the Jetty Live relay}
+      JETTY_LIVE_WS: ${JETTY_LIVE_WS:?set JETTY_LIVE_WS to host:port of the Jetty Live relay}
+      REAL_IP_FROM: ${REAL_IP_FROM:-}
+      CLIENT_MAX_BODY_SIZE: ${CLIENT_MAX_BODY_SIZE:-25m}
+    ports:
+      - "${JPS_BIND_IP:-127.0.0.1}:${JPS_FE_PORT:-3080}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    networks: [jps]
+
+  # The camera relay: ONE copy, Zone A only (it opens a single stream from the camera).
+  jps-jetty-live:
+    profiles: ["jetty-live"]
+    image: ${JPS_JETTY_LIVE_IMAGE:?set JPS_JETTY_LIVE_IMAGE to the relay image}
+    restart: unless-stopped
+    env_file: ${JPS_JETTY_LIVE_ENV_FILE:-/opt/jps-settings/jetty-live.env}
+    environment:
+      HTTP_PORT: "3081"
+      WS_PORT: "9999"
+    ports:
+      - "${JPS_BIND_IP:-127.0.0.1}:3081:3081"
+      - "${JPS_BIND_IP:-127.0.0.1}:9999:9999"
+    networks: [jps]
+
+networks:
+  jps:
+    ipam:
+      config:
+        - subnet: ${JPS_SUBNET:?set JPS_SUBNET to a free /24 outside 172.16.0.0/12 and the office ranges}
