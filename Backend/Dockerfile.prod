@@ -1,0 +1,24 @@
+# Jetty Planning System (JPS) - Backend API, production image.
+# Built once (CI), pushed to the registry, and started on every node with that node's env file.
+# Differences from Backend/Dockerfile (development): locked production dependencies, no live reload,
+# no source mount, a health check.
+FROM node:20-alpine
+
+WORKDIR /app
+ENV NODE_ENV=production
+
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev && npm cache clean --force
+
+COPY src ./src
+COPY scripts ./scripts
+COPY migrations ./migrations
+
+EXPOSE 3000
+
+# Ready = database answers and (when UPLOAD_MOUNT_REQUIRED=true) the upload share is mounted.
+# A JPS_ROLE=worker container has no HTTP server, so its compose service turns this check off.
+HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:3000/health/ready >/dev/null || exit 1
+
+CMD ["node", "src/index.js"]
