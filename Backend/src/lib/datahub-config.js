@@ -10,9 +10,6 @@ import { decryptSmtpPassword, encryptSmtpPassword } from './smtp-config.js';
 
 const CONFIG_ID = 1;
 
-const DEFAULT_WEBHOOK_CALLBACK_URL =
-  'http://172.28.92.57:3000/api/v1/datahub/webhook';
-
 function encryptSecret(plaintext) {
   return encryptSmtpPassword(plaintext);
 }
@@ -21,10 +18,9 @@ function decryptSecret(ciphertext) {
   return decryptSmtpPassword(ciphertext);
 }
 
-/** Display-only URL registered in the DHM portal (must match exactly). */
+/** Display-only URL registered in the DHM portal (must match exactly). Empty until the environment sets it. */
 export function getDataHubWebhookCallbackUrl() {
-  const raw = String(process.env.JPS_DATAHUB_WEBHOOK_CALLBACK_URL || '').trim();
-  return raw || DEFAULT_WEBHOOK_CALLBACK_URL;
+  return String(process.env.JPS_DATAHUB_WEBHOOK_CALLBACK_URL || '').trim();
 }
 
 function envWebhookEnabled() {

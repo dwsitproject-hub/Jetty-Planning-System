@@ -10,8 +10,9 @@
 import 'dotenv/config';
 import { pool, verifyConnection } from '../src/db.js';
 import { runDailyProgressAggregationSweep } from '../src/lib/operational-progress.js';
+import { LOCK_KEYS, tryHoldLock, releaseHeldLock } from '../src/lib/advisory-lock.js';
 
-const ADVISORY_LOCK_KEY = 930934;
+const ADVISORY_LOCK_KEY = LOCK_KEYS.dailyCargoAggregate;
 
 function parseArgs(argv) {
   const out = { portId: null, dryRun: false, skipLock: false };
@@ -25,12 +26,11 @@ function parseArgs(argv) {
 }
 
 async function tryAdvisoryLock(db) {
-  const r = await db.query(`SELECT pg_try_advisory_lock($1) AS ok`, [ADVISORY_LOCK_KEY]);
-  return Boolean(r.rows[0]?.ok);
+  return tryHoldLock(db, ADVISORY_LOCK_KEY);
 }
 
-async function releaseAdvisoryLock(db) {
-  await db.query(`SELECT pg_advisory_unlock($1)`, [ADVISORY_LOCK_KEY]).catch(() => {});
+async function releaseAdvisoryLock() {
+  await releaseHeldLock(ADVISORY_LOCK_KEY);
 }
 
 async function main() {

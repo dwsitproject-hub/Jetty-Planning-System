@@ -7,7 +7,7 @@ import 'express-async-errors';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
-import { failInterruptedJobs } from './lib/atg-gap-jobs.js';
+import { failAbandonedJobs, failOwnRunningJobs } from './lib/atg-gap-jobs.js';
 import { datahubWebhookHandler } from './routes/datahub-webhook.js';
 import fs from 'fs';
 import http from 'http';
@@ -62,9 +62,8 @@ import masterCompaniesRoutes from './routes/master-companies.js';
 import { requireAuth } from './middleware/auth.js';
 import { requirePortScope } from './middleware/port-scope.js';
 import { csrfProtection } from './middleware/csrf.js';
-import { startNotificationEmailWorker } from './lib/notification-email-worker.js';
-import { startIntegrationWebhookWorker } from './lib/integration-webhook-worker.js';
-import { startIntegrationLogRetention } from './lib/integration-log-retention.js';
+import { startBackgroundLoops } from './lib/background-loops.js';
+import { installShutdown, liveHandler, readNumberEnv, readyHandler } from './lib/lifecycle.js';
 import reportNoFlowRoutes from './routes/report-no-flow.js';
 
 const app = express();
@@ -105,6 +104,9 @@ app.use('/uploads', (_req, res) => {
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
+/** Load balancer checks: live = process only, ready = database answers and not draining. */
+app.get('/health/live', liveHandler);
+app.get('/health/ready', readyHandler(pool));
 
 const apiV1 = express.Router();
 
@@ -115,6 +117,9 @@ apiV1.get('/health', (req, res) => {
     castOffAllowFuture: castOffAllowsFuture(),
   });
 });
+
+apiV1.get('/health/live', liveHandler);
+apiV1.get('/health/ready', readyHandler(pool));
 
 apiV1.get('/ping', (req, res) => {
   res.json({ ok: true });
@@ -209,7 +214,25 @@ app.use((err, req, res, next) => {
   return res.status(500).json({ error: 'Internal server error' });
 });
 
+/**
+ * JPS_ROLE: 'all' (default) = API plus queue loops, as before; 'api' = API only;
+ * 'worker' = queue loops and scheduled jobs, no HTTP server.
+ */
+function resolveRole() {
+  const role = (process.env.JPS_ROLE || 'all').trim().toLowerCase();
+  if (!['all', 'api', 'worker'].includes(role)) {
+    console.error(`FATAL: JPS_ROLE must be all, api or worker (got "${role}")`);
+    process.exit(1);
+  }
+  return role;
+}
+
 async function start() {
+  const role = resolveRole();
+  if (role === 'worker') {
+    const { startWorker } = await import('./worker.js');
+    return startWorker();
+  }
   try {
     await verifyConnection();
     console.log('Database connection OK');
@@ -232,15 +255,17 @@ async function start() {
   let maxHeaderSize = Number(process.env.HTTP_MAX_HEADER_SIZE);
   if (!Number.isFinite(maxHeaderSize) || maxHeaderSize < 8192) maxHeaderSize = 131072;
   const server = http.createServer({ maxHeaderSize }, app);
+  // Stay above the load balancer's idle timeout, or it reuses a connection Node just closed (random 502).
+  server.keepAliveTimeout = readNumberEnv('HTTP_KEEP_ALIVE_TIMEOUT_MS', 125_000, 1000);
+  server.headersTimeout = server.keepAliveTimeout + 5000;
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`JPS API listening on http://0.0.0.0:${PORT} (map host port in Docker)`);
+    console.log(`JPS API listening on http://0.0.0.0:${PORT} (role ${role}; map host port in Docker)`);
   });
-  failInterruptedJobs(pool)
-    .then((n) => n && console.log(`[atg-gap-jobs] marked ${n} interrupted job(s) as failed`))
+  failAbandonedJobs(pool)
+    .then((n) => n && console.log(`[atg-gap-jobs] marked ${n} abandoned job(s) as failed`))
     .catch((err) => console.warn('[atg-gap-jobs] startup cleanup skipped:', err.message));
-  startNotificationEmailWorker();
-  startIntegrationWebhookWorker();
-  startIntegrationLogRetention();
+  if (role === 'all') startBackgroundLoops();
+  installShutdown({ server, db: pool, afterDrain: [() => failOwnRunningJobs(pool)] });
 }
 
 start();
