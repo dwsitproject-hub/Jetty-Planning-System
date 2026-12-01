@@ -4,6 +4,7 @@
 import { pool } from '../db.js';
 import { getFromAddress, getEffectiveSmtpConfig, isSmtpSendingConfigured } from './smtp-config.js';
 import { sendSmtpMail } from './smtp-send.js';
+import { onShutdown, trackTask } from './lifecycle.js';
 import {
   isNotificationEmailEnabled,
   loadNotificationTemplate,
@@ -19,21 +20,52 @@ export function isValidRecipientEmail(address) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a);
 }
 
+/** A claim older than this is treated as abandoned (node crashed mid-send) and can be claimed again. */
+export function emailClaimLeaseMs() {
+  const n = parseInt(process.env.NOTIFICATION_EMAIL_CLAIM_LEASE_MS || '', 10);
+  return Number.isFinite(n) && n >= 60_000 ? n : 600_000;
+}
+
+/**
+ * Claim a batch of queued emails for this node. Rows another node is claiming are skipped,
+ * so each email is sent by one node only.
+ * @param {import('pg').Pool} db
+ */
+export async function claimQueuedEmails(db, limit = 15, leaseMs = emailClaimLeaseMs()) {
+  const { rows } = await db.query(
+    `WITH picked AS (
+       SELECT nd.id
+       FROM notification_deliveries nd
+       JOIN notifications n ON n.id = nd.notification_id
+       JOIN users u ON u.id = n.user_id AND u.deleted_at IS NULL
+       WHERE nd.channel = 'email' AND nd.status = 'queued'
+         AND (nd.claimed_at IS NULL OR nd.claimed_at < NOW() - ($2::int * interval '1 millisecond'))
+       ORDER BY nd.id ASC
+       LIMIT $1
+       FOR UPDATE OF nd SKIP LOCKED
+     ), claimed AS (
+       UPDATE notification_deliveries nd
+       SET claimed_at = NOW()
+       FROM picked
+       WHERE nd.id = picked.id
+       RETURNING nd.id, nd.notification_id
+     )
+     SELECT c.id AS delivery_id, c.notification_id, n.user_id, n.port_id, n.event_key, n.payload,
+            u.email AS user_email, u.username
+     FROM claimed c
+     JOIN notifications n ON n.id = c.notification_id
+     JOIN users u ON u.id = n.user_id
+     ORDER BY c.id ASC`,
+    [limit, leaseMs]
+  );
+  return rows;
+}
+
 /**
  * @returns {Promise<number>} processed count
  */
 export async function processNotificationEmailQueueOnce(limit = 15) {
-  const { rows } = await pool.query(
-    `SELECT nd.id AS delivery_id, nd.notification_id, n.user_id, n.port_id, n.event_key, n.payload,
-            u.email AS user_email, u.username
-     FROM notification_deliveries nd
-     JOIN notifications n ON n.id = nd.notification_id
-     JOIN users u ON u.id = n.user_id AND u.deleted_at IS NULL
-     WHERE nd.channel = 'email' AND nd.status = 'queued'
-     ORDER BY nd.id ASC
-     LIMIT $1`,
-    [limit]
-  );
+  const rows = await claimQueuedEmails(pool, limit);
 
   let processed = 0;
   const from = await getFromAddress(pool);
@@ -153,9 +185,12 @@ export function startNotificationEmailWorker() {
   const intervalMs = Math.max(5000, parseInt(process.env.NOTIFICATION_EMAIL_POLL_MS || '20000', 10) || 20000);
   if (intervalId) return;
   intervalId = setInterval(() => {
-    processNotificationEmailQueueOnce(20).catch((err) => {
-      console.error('[notifications] email worker', err?.message || err);
-    });
+    trackTask(
+      processNotificationEmailQueueOnce(20).catch((err) => {
+        console.error('[notifications] email worker', err?.message || err);
+      })
+    );
   }, intervalMs);
   intervalId.unref?.();
+  onShutdown(() => clearInterval(intervalId));
 }

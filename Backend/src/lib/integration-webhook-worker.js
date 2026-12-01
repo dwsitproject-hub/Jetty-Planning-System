@@ -3,6 +3,7 @@
  */
 import { pool } from '../db.js';
 import { processWebhookDeliveryQueueOnce } from './integration-webhooks.js';
+import { onShutdown, trackTask } from './lifecycle.js';
 
 let intervalId = null;
 
@@ -17,10 +18,13 @@ export function startIntegrationWebhookWorker() {
   );
   if (intervalId) return;
   intervalId = setInterval(() => {
-    processWebhookDeliveryQueueOnce(pool, 30).catch((err) => {
-      console.error('[integration-webhooks] worker', err?.message || err);
-    });
+    trackTask(
+      processWebhookDeliveryQueueOnce(pool, 30).catch((err) => {
+        console.error('[integration-webhooks] worker', err?.message || err);
+      })
+    );
   }, intervalMs);
   intervalId.unref?.();
+  onShutdown(() => clearInterval(intervalId));
   console.log(`[integration-webhooks] worker started (poll every ${intervalMs}ms)`);
 }

@@ -16,23 +16,23 @@ import {
   updateSourcePollHealth,
 } from './tank-gauging-source-config.js';
 import { recordPollRun } from './tank-gauging-poll-runs.js';
+import { LOCK_KEYS, tryHoldLock, releaseHeldLock } from './advisory-lock.js';
 
 /** Dedicated advisory lock (distinct from SLA 930931). */
-const ADVISORY_LOCK_KEY = 930932;
+const ADVISORY_LOCK_KEY = LOCK_KEYS.tankGaugingPoll;
 
 /**
  * @param {import('pg').Pool} db
  */
 async function tryAdvisoryLock(db) {
-  const r = await db.query(`SELECT pg_try_advisory_lock($1) AS ok`, [ADVISORY_LOCK_KEY]);
-  return Boolean(r.rows[0]?.ok);
+  return tryHoldLock(db, ADVISORY_LOCK_KEY);
 }
 
 /**
  * @param {import('pg').Pool} db
  */
-async function releaseAdvisoryLock(db) {
-  await db.query(`SELECT pg_advisory_unlock($1)`, [ADVISORY_LOCK_KEY]).catch(() => {});
+async function releaseAdvisoryLock() {
+  await releaseHeldLock(ADVISORY_LOCK_KEY);
 }
 
 function hostLabel(baseUrl) {

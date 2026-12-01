@@ -20,11 +20,13 @@
  */
 import 'dotenv/config';
 import { randomUUID } from 'crypto';
+import { pathToFileURL } from 'url';
 import { pool, verifyConnection } from '../src/db.js';
 import { purgeOldPollRuns } from '../src/lib/tank-gauging-poll-runs.js';
+import { LOCK_KEYS, tryHoldLock, releaseHeldLock } from '../src/lib/advisory-lock.js';
 
 /** Distinct from SLA 930931 and poller 930932. */
-const ADVISORY_LOCK_KEY = 930933;
+const ADVISORY_LOCK_KEY = LOCK_KEYS.tankGaugingPurge;
 
 const DEFAULT_PURGE_CHUNK = 5000;
 
@@ -52,12 +54,11 @@ export function purgeChunkSize() {
 }
 
 async function tryAdvisoryLock(db) {
-  const r = await db.query(`SELECT pg_try_advisory_lock($1) AS ok`, [ADVISORY_LOCK_KEY]);
-  return Boolean(r.rows[0]?.ok);
+  return tryHoldLock(db, ADVISORY_LOCK_KEY);
 }
 
-async function releaseAdvisoryLock(db) {
-  await db.query(`SELECT pg_advisory_unlock($1)`, [ADVISORY_LOCK_KEY]).catch(() => {});
+async function releaseAdvisoryLock() {
+  await releaseHeldLock(ADVISORY_LOCK_KEY);
 }
 
 /**
@@ -283,26 +284,34 @@ export async function runTankGaugingPurgeJob(db, opts = {}) {
   }
 }
 
-async function main() {
-  const args = parseArgs(process.argv.slice(2));
-  await verifyConnection();
-  const result = await runTankGaugingPurgeJob(pool, {
-    skipLock: args.skipLock,
-    dryRun: args.dryRun,
-  });
-  if (!args.dryRun) {
+/** Purge old ATG samples, then prune old poll-run history. */
+export async function runPurgeAndPrune(db, opts = {}) {
+  const result = await runTankGaugingPurgeJob(db, opts);
+  if (!opts.dryRun) {
     try {
-      result.pollRunsDeleted = await purgeOldPollRuns(pool);
+      result.pollRunsDeleted = await purgeOldPollRuns(db);
     } catch (e) {
       console.error('[purge-tank-gauging-samples] poll run prune failed', e?.message || e);
     }
   }
+  return result;
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  await verifyConnection();
+  const result = await runPurgeAndPrune(pool, {
+    skipLock: args.skipLock,
+    dryRun: args.dryRun,
+  });
   console.log(JSON.stringify(result));
   await pool.end();
   process.exit(result.ok ? 0 : 1);
 }
 
-main().catch((err) => {
-  console.error('[purge-tank-gauging-samples]', err?.message || err);
-  process.exit(1);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((err) => {
+    console.error('[purge-tank-gauging-samples]', err?.message || err);
+    process.exit(1);
+  });
+}

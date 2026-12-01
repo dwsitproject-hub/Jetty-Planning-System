@@ -59,6 +59,10 @@ services:
       SMTP_POST_SEND_DELAY_MS: ${SMTP_POST_SEND_DELAY_MS:-}
       SMTP_HUB_PARITY: ${SMTP_HUB_PARITY:-}
       CAST_OFF_ALLOW_FUTURE: ${CAST_OFF_ALLOW_FUTURE:-}
+      JPS_ROLE: ${JPS_ROLE:-all}
+      JPS_SCHEDULER_TZ: ${JPS_SCHEDULER_TZ:-}
+      JPS_INSTANCE_ID: ${JPS_INSTANCE_ID:-}
+      HTTP_KEEP_ALIVE_TIMEOUT_MS: ${HTTP_KEEP_ALIVE_TIMEOUT_MS:-}
     volumes:
       # Omit UPLOAD_HOST_PATH for local Docker (uses named volume jps_uploads).
       # Staging/production: set UPLOAD_HOST_PATH to the NAS mount on the host.
