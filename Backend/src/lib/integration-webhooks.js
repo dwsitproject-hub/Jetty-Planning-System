@@ -348,21 +348,49 @@ export async function triggerPartnerScheduleIfPartnerTimesChanged(operationId, b
   await triggerPartnerScheduleWebhookForOperation(operationId);
 }
 
+/** A claimed delivery that is still pending after this long (node crashed mid-send) is picked up again. */
+export function webhookClaimLeaseMs() {
+  const n = parseInt(process.env.INTEGRATION_WEBHOOK_CLAIM_LEASE_MS || '', 10);
+  return Number.isFinite(n) && n >= 60_000 ? n : 600_000;
+}
+
+/**
+ * Claim due deliveries for this node by pushing next_attempt_at forward (a lease), so another
+ * node skips them. A successful send or a scheduled retry overwrites the lease.
+ * @param {import('pg').Pool} db
+ */
+export async function claimDueWebhookDeliveries(db, limit = 20, leaseMs = webhookClaimLeaseMs()) {
+  const { rows } = await db.query(
+    `WITH picked AS (
+       SELECT d.id
+       FROM integration_webhook_deliveries d
+       JOIN integration_webhook_endpoints e ON e.id = d.endpoint_id AND e.active
+       WHERE d.status = 'pending' AND d.next_attempt_at <= NOW()
+       ORDER BY d.id ASC
+       LIMIT $1
+       FOR UPDATE OF d SKIP LOCKED
+     ), claimed AS (
+       UPDATE integration_webhook_deliveries d
+       SET next_attempt_at = NOW() + ($2::int * interval '1 millisecond')
+       FROM picked
+       WHERE d.id = picked.id
+       RETURNING d.id, d.endpoint_id, d.delivery_id, d.event_type, d.payload, d.attempt_count
+     )
+     SELECT c.id, c.delivery_id, c.event_type, c.payload, c.attempt_count, e.url, e.secret_encrypted
+     FROM claimed c
+     JOIN integration_webhook_endpoints e ON e.id = c.endpoint_id
+     ORDER BY c.id ASC`,
+    [limit, leaseMs]
+  );
+  return rows;
+}
+
 /** @param {import('pg').Pool} db @param {number} limit */
 export async function processWebhookDeliveryQueueOnce(db, limit = 20) {
-  const batch = await db.query(
-    `SELECT d.id, d.delivery_id, d.event_type, d.payload, d.attempt_count,
-            e.url, e.secret_encrypted
-     FROM integration_webhook_deliveries d
-     JOIN integration_webhook_endpoints e ON e.id = d.endpoint_id AND e.active
-     WHERE d.status = 'pending' AND d.next_attempt_at <= NOW()
-     ORDER BY d.id ASC
-     LIMIT $1`,
-    [limit]
-  );
+  const batchRows = await claimDueWebhookDeliveries(db, limit);
 
   let processed = 0;
-  for (const row of batch.rows) {
+  for (const row of batchRows) {
     processed += 1;
     let secret;
     try {

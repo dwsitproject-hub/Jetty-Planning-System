@@ -20,10 +20,11 @@ import {
 import { isValidRecipientEmail } from './notification-email-worker.js';
 import { getFromAddress, getEffectiveSmtpConfig, isSmtpSendingConfigured } from './smtp-config.js';
 import { sendSmtpMail } from './smtp-send.js';
+import { LOCK_KEYS, tryHoldLock, releaseHeldLock } from './advisory-lock.js';
 
 export { computeEmailAlertsActive } from './admin-ops-alert-logic.js';
 
-const ADVISORY_LOCK_KEY = 930932;
+const ADVISORY_LOCK_KEY = LOCK_KEYS.adminOpsAlerts;
 const SETTINGS_ID = 1;
 const DEFAULT_ALERT_EMAIL = 'it-project@energi-up.com';
 
@@ -127,15 +128,14 @@ async function loadAlertStateMap(db) {
  * @param {import('pg').Pool} db
  */
 async function tryAdvisoryLock(db) {
-  const r = await db.query(`SELECT pg_try_advisory_lock($1) AS ok`, [ADVISORY_LOCK_KEY]);
-  return Boolean(r.rows[0]?.ok);
+  return tryHoldLock(db, ADVISORY_LOCK_KEY);
 }
 
 /**
  * @param {import('pg').Pool} db
  */
-async function releaseAdvisoryLock(db) {
-  await db.query(`SELECT pg_advisory_unlock($1)`, [ADVISORY_LOCK_KEY]).catch(() => {});
+async function releaseAdvisoryLock() {
+  await releaseHeldLock(ADVISORY_LOCK_KEY);
 }
 
 /**

@@ -12,23 +12,23 @@ import {
 } from './etc-sla-eligibility.js';
 import { loadEventSettings, resolveEventRecipients } from './notification-recipients.js';
 import { getPublicAppBaseUrl, triggerNotification } from './notifications.js';
+import { LOCK_KEYS, tryHoldLock, releaseHeldLock } from './advisory-lock.js';
 
 const ACTIVITY_PAGE_KEY = 'admin';
-const ADVISORY_LOCK_KEY = 930931;
+const ADVISORY_LOCK_KEY = LOCK_KEYS.slaNotifications;
 
 /**
  * @param {import('pg').Pool} db
  */
 async function tryAdvisoryLock(db) {
-  const r = await db.query(`SELECT pg_try_advisory_lock($1) AS ok`, [ADVISORY_LOCK_KEY]);
-  return Boolean(r.rows[0]?.ok);
+  return tryHoldLock(db, ADVISORY_LOCK_KEY);
 }
 
 /**
  * @param {import('pg').Pool} db
  */
-async function releaseAdvisoryLock(db) {
-  await db.query(`SELECT pg_advisory_unlock($1)`, [ADVISORY_LOCK_KEY]).catch(() => {});
+async function releaseAdvisoryLock() {
+  await releaseHeldLock(ADVISORY_LOCK_KEY);
 }
 
 /**
