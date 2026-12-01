@@ -75,7 +75,7 @@ describe('health checks', () => {
     const res = fakeRes();
     await readyHandler({ query: async () => { throw new Error('down'); } })({}, res);
     assert.equal(res.code, 503);
-    assert.deepEqual(res.body, { status: 'unavailable' });
+    assert.deepEqual(res.body, { status: 'unavailable', failed: 'database' });
   });
 
   it('ready is 503 when the database is too slow, and answers fast', async () => {
