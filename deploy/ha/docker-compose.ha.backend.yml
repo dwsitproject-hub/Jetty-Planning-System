@@ -1,0 +1,61 @@
+# JPS backend node: production Zone A, Zone B, staging and DR use this same file with their own env file.
+# Settings live outside the code checkout (default /opt/jps-settings/jps.env); never commit them.
+#
+#   export JPS_API_IMAGE=<registry>/jps-api:<tag>   JPS_SUBNET=192.168.251.0/24   JPS_BIND_IP=<this node's private IP>
+#   docker compose -f deploy/ha/docker-compose.ha.backend.yml --profile migrate run --rm jps-migrate   # once per release
+#   docker compose -f deploy/ha/docker-compose.ha.backend.yml up -d jps-api
+#   docker compose -f deploy/ha/docker-compose.ha.backend.yml --profile worker up -d jps-worker         # one node only
+name: jps-be
+
+services:
+  jps-api:
+    image: ${JPS_API_IMAGE:?set JPS_API_IMAGE to the image to run}
+    restart: unless-stopped
+    env_file: ${JPS_ENV_FILE:-/opt/jps-settings/jps.env}
+    environment:
+      JPS_ROLE: ${JPS_ROLE:-api}
+      PORT: "3000"
+    ports:
+      - "${JPS_BIND_IP:-127.0.0.1}:${JPS_API_PORT:-3000}:3000"
+    volumes:
+      - ${JPS_UPLOAD_HOST_PATH:-jps_uploads}:/var/jps/uploads
+      - ${JPS_CERT_DIR:-/opt/jps-settings/certs}:/etc/jps/certs:ro
+    stop_grace_period: 30s
+    networks: [jps]
+
+  # Background loops and scheduled jobs (replaces the host cron lines). Run it on ONE node (infra decision D4).
+  jps-worker:
+    profiles: ["worker"]
+    image: ${JPS_API_IMAGE:?set JPS_API_IMAGE to the image to run}
+    restart: unless-stopped
+    env_file: ${JPS_ENV_FILE:-/opt/jps-settings/jps.env}
+    environment:
+      JPS_ROLE: worker
+    volumes:
+      - ${JPS_UPLOAD_HOST_PATH:-jps_uploads}:/var/jps/uploads
+      - ${JPS_CERT_DIR:-/opt/jps-settings/certs}:/etc/jps/certs:ro
+    healthcheck:
+      disable: true
+    stop_grace_period: 30s
+    networks: [jps]
+
+  # One-off schema step, run before the API containers start or restart.
+  jps-migrate:
+    profiles: ["migrate"]
+    image: ${JPS_API_IMAGE:?set JPS_API_IMAGE to the image to run}
+    restart: "no"
+    env_file: ${JPS_ENV_FILE:-/opt/jps-settings/jps.env}
+    command: ["npm", "run", "migrate"]
+    healthcheck:
+      disable: true
+    networks: [jps]
+
+networks:
+  jps:
+    # Docker's default 172.17-31.x networks hide VPC and office addresses. Pin to a /24 from infra's register.
+    ipam:
+      config:
+        - subnet: ${JPS_SUBNET:?set JPS_SUBNET to a free /24 outside 172.16.0.0/12 and the office ranges}
+
+volumes:
+  jps_uploads:

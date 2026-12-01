@@ -55,12 +55,23 @@ export function liveHandler(_req, res) {
   res.json({ status: 'ok' });
 }
 
-/** Ready to take traffic: not draining and the database answers quickly. */
-export function readyHandler(db) {
+/**
+ * Ready to take traffic: not draining, the database answers quickly, and every extra check passes.
+ * @param {{ query: (sql: string) => Promise<unknown> }} db
+ * @param {Array<{ name: string, run: () => { ok: boolean, error?: string } | Promise<{ ok: boolean, error?: string }> }>} [checks]
+ */
+export function readyHandler(db, checks = []) {
   return async (_req, res) => {
     if (shuttingDown) return res.status(503).json({ status: 'draining' });
     const result = await checkDatabaseReady(db);
-    if (!result.ok) return res.status(503).json({ status: 'unavailable' });
+    if (!result.ok) return res.status(503).json({ status: 'unavailable', failed: 'database' });
+    for (const check of checks) {
+      const outcome = await check.run();
+      if (!outcome.ok) {
+        console.error(`[health] ready check "${check.name}" failed: ${outcome.error}`);
+        return res.status(503).json({ status: 'unavailable', failed: check.name });
+      }
+    }
     return res.json({ status: 'ok' });
   };
 }

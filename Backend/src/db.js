@@ -3,6 +3,7 @@
  * Reads DATABASE_URL from env. Exits process if connection fails (Step 1.5).
  */
 import pg from 'pg';
+import { buildPoolConfig } from './lib/db-config.js';
 
 const { Pool } = pg;
 
@@ -12,17 +13,9 @@ if (!databaseUrl) {
   process.exit(1);
 }
 
-export const pool = new Pool({
-  connectionString: databaseUrl,
-  // Cloud VPC/NAT/security-group paths can silently drop idle TCP connections
-  // without a FIN/RST. Without keepalive + proactive recycling, the pool can
-  // hand out a "zombie" client whose deadness is only discovered after a long
-  // OS-level timeout (minutes), which surfaces as a hung request -> gateway 504.
-  keepAlive: true,
-  keepAliveInitialDelayMillis: 10_000,
-  idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 10_000,
-});
+// TLS mode (DATABASE_SSL / DATABASE_SSL_CA) and pool size (PG_POOL_MAX) come from the environment;
+// see lib/db-config.js. Keepalive settings there guard against dropped idle connections.
+export const pool = new Pool(buildPoolConfig());
 
 // Idle clients emit 'error' when their underlying connection dies unexpectedly
 // (e.g. dropped by a network intermediary). Without this handler, node-postgres

@@ -35,5 +35,11 @@ FROM nginx:alpine
 COPY --from=builder /app/dist /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 
+# Two-backend mode: when BACKEND_SERVERS is set at run time the entrypoint script renders this template
+# (see docker/15-jps-ha-nginx.sh). Without it the default nginx.conf above is used, as before.
+COPY nginx.ha.conf.template /etc/nginx/jps-ha.conf.template
+COPY docker/15-jps-ha-nginx.sh /docker-entrypoint.d/15-jps-ha-nginx.sh
+RUN sed -i 's/$//' /docker-entrypoint.d/15-jps-ha-nginx.sh && chmod +x /docker-entrypoint.d/15-jps-ha-nginx.sh
+
 EXPOSE 80
 CMD ["nginx", "-g", "daemon off;"]

@@ -2,7 +2,30 @@
 
 **Based on:** Application Team Guideline v3 and Infra Team Guideline v1.1 (both 27 Nov 2026), checked against the JPS code on `staging` (30 Nov 2026). Replaces the first version of this plan.
 
-**Status (30 Nov):** Phase 1 coded on branch `feat/ha-multi-node-phase1`, tested locally, not committed or deployed. Phases 2–4 wait for the platform answers in §4.
+**Status (1 Dec):** Phase 1 is on staging (PR #50) and in `pre-production` (PR #51, not yet deployed to production). Guideline v4 work (§0b) is coded on branch `feat/ha-v4-readiness`, tested locally, not deployed. The Zone B pilot waits for infra to clean the Zone B backend.
+
+## 0. Reassessment against Guideline v4 (1 Dec) — supersedes sections 1 to 4 where they differ
+
+v4 (Application Team Guideline, 1 Dec) changes the routing and adds a mandatory **isolated Zone B pilot** before production is touched.
+
+| v4 rule | JPS status |
+|---|---|
+| ALB → **frontend only**; the FE nginx forwards `/api` (and for JPS `/auth`, `/jetty-live-*`) to **both** backends by name | The `/auth` and Jetty Live path problem in section 2 **no longer exists**. Done: `Frontend/nginx.ha.conf.template` + `docker/15-jps-ha-nginx.sh` (`BACKEND_SERVERS`, failover to the next node, `/health`) |
+| R7 DB TLS: set SSL mode **and** CA file explicitly | Done: `DATABASE_SSL=require\|verify-full`, `DATABASE_SSL_CA` (`lib/db-config.js`). `sslmode` in the URL is stripped, because node-pg treats `require` as a full certificate check |
+| Pool size from env | Done: `PG_POOL_MAX` |
+| `/health/ready` fails when the file mount is missing | Done: `UPLOAD_MOUNT_REQUIRED=true` + optional `UPLOAD_MOUNT_MARKER` (off by default) |
+| Warn or refuse on default secrets | Done: `JWT_SECRET` / `SSO_TOKEN_SECRET` checked at start-up; `REQUIRE_STRONG_SECRETS=true` makes it fatal |
+| Pin each compose network to a /24 outside 172.16.0.0/12 | Done in `deploy/ha/*.yml` (`JPS_SUBNET`, proposed `192.168.251.0/24`, free on the Zone B backend) |
+| Migrations as a one-off step before the containers | Done: `jps-migrate` compose profile; `release.sh` runs it once, then replaces the API containers one at a time |
+| Production image, no build on servers | `Backend/Dockerfile.prod` (locked deps, health check, no live reload). Registry push still waits for infra (D5) |
+| Zone B servers must start empty; never copy settings between zones | **Not met today.** The Zone B backend (172.31.96.51) is a clone running about 28 production containers and cron jobs. JPS's container and cron lines were stopped on 1 Dec. Infra must clean the rest before the pilot |
+| Isolated pilot: own DB on the staging RDS, Mailpit, SSO off, own files, unused ports, pinned subnet | Kit in `deploy/zone-b-pilot/` (README, `pilot.env.example`, `preflight.sh`, `copy-db.sh`, `release.sh`, `ha-check.sh`, two pilot compose files) |
+| D2: files stay on the Synology on every backend node | Route from Zone B is missing (infra). The pilot uses a local volume with the mount check off |
+| D4: one-replica workers | `jps-worker` and `jps-jetty-live` stay single-copy (profiles in the compose files) |
+
+**Tested locally (Docker, node 20):** two production-image backends + the new nginx on a pinned `192.168.251.0/24` network. The file-store check returns 503 until the marker exists, then 200. 150 of 150 requests succeeded while one backend was stopped mid-run, and 40 of 40 with the other node stopped. Stopped containers exit 0 (graceful shutdown). Not yet run on Zone B.
+
+**Findings on the Zone B backend (1 Dec):** Docker networks `172.16.247.0/24`, `172.16.249.0/24` and `172.16.250.0/24` overlap plant ranges (the ATG sources `.15`/`.16`/`.17` have /32 host routes, `172.16.11.77` has none). `172.31.0.0/16` (`dhm_default`) overlaps the Zone B vSwitch. Memory is 3.4 GiB with 150 MiB free.
 
 ## 1. What the guidelines require, and where JPS stands
 

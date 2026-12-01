@@ -1,0 +1,70 @@
+# JPS Zone B pilot, BACKEND node (172.31.96.51): two API containers + Mailpit, cut off from production.
+# Settings: /opt/jps-pilot/jps-pilot.env (see pilot.env.example). Run through release.sh.
+name: jps-pilot-be
+
+services:
+  jps-pilot-api-1:
+    image: ${JPS_API_IMAGE:?set JPS_API_IMAGE}
+    restart: unless-stopped
+    env_file: ${JPS_ENV_FILE:-/opt/jps-pilot/jps-pilot.env}
+    environment:
+      JPS_ROLE: api
+      PORT: "3000"
+      JPS_INSTANCE_ID: pilot-api-1
+    ports:
+      - "${JPS_BIND_IP:?}:${JPS_PILOT_API_PORT_1:-13101}:3000"
+    volumes:
+      - jps_pilot_uploads:/var/jps/uploads
+    stop_grace_period: 30s
+    networks: [jps]
+  jps-pilot-api-2:
+    image: ${JPS_API_IMAGE:?set JPS_API_IMAGE}
+    restart: unless-stopped
+    env_file: ${JPS_ENV_FILE:-/opt/jps-pilot/jps-pilot.env}
+    environment:
+      JPS_ROLE: api
+      PORT: "3000"
+      JPS_INSTANCE_ID: pilot-api-2
+    ports:
+      - "${JPS_BIND_IP:?}:${JPS_PILOT_API_PORT_2:-13102}:3000"
+    volumes:
+      - jps_pilot_uploads:/var/jps/uploads
+    stop_grace_period: 30s
+    networks: [jps]
+  # One worker, so queues and scheduled jobs run once (the claim and lock code is what we are testing).
+  jps-pilot-worker:
+    profiles: ["worker"]
+    image: ${JPS_API_IMAGE:?set JPS_API_IMAGE}
+    restart: unless-stopped
+    env_file: ${JPS_ENV_FILE:-/opt/jps-pilot/jps-pilot.env}
+    environment:
+      JPS_ROLE: worker
+      JPS_INSTANCE_ID: pilot-worker
+    healthcheck:
+      disable: true
+    networks: [jps]
+  jps-pilot-migrate:
+    profiles: ["migrate"]
+    image: ${JPS_API_IMAGE:?set JPS_API_IMAGE}
+    restart: "no"
+    env_file: ${JPS_ENV_FILE:-/opt/jps-pilot/jps-pilot.env}
+    command: ["npm", "run", "migrate"]
+    healthcheck:
+      disable: true
+    networks: [jps]
+  # Catches every e-mail the pilot sends: UI on 127.0.0.1 only (use an SSH tunnel to look at it).
+  jps-pilot-mailpit:
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${JPS_PILOT_MAILPIT_UI_PORT:-8026}:8025"
+    networks: [jps]
+
+networks:
+  jps:
+    ipam:
+      config:
+        - subnet: ${JPS_SUBNET:?}
+
+volumes:
+  jps_pilot_uploads:

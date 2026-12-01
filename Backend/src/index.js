@@ -64,9 +64,13 @@ import { requirePortScope } from './middleware/port-scope.js';
 import { csrfProtection } from './middleware/csrf.js';
 import { startBackgroundLoops } from './lib/background-loops.js';
 import { installShutdown, liveHandler, readNumberEnv, readyHandler } from './lib/lifecycle.js';
+import { fileStoreReadyChecks } from './lib/file-store-check.js';
+import { enforceSecrets } from './lib/secret-check.js';
 import reportNoFlowRoutes from './routes/report-no-flow.js';
 
 const app = express();
+/** Extra /health/ready checks: the shared upload folder when UPLOAD_MOUNT_REQUIRED=true (off by default). */
+const readyChecks = fileStoreReadyChecks(process.env, UPLOAD_ROOT);
 const PORT = process.env.PORT || 3000;
 const corsOrigin =
   process.env.CORS_ORIGIN ||
@@ -106,7 +110,7 @@ app.get('/health', (req, res) => {
 });
 /** Load balancer checks: live = process only, ready = database answers and not draining. */
 app.get('/health/live', liveHandler);
-app.get('/health/ready', readyHandler(pool));
+app.get('/health/ready', readyHandler(pool, readyChecks));
 
 const apiV1 = express.Router();
 
@@ -119,7 +123,7 @@ apiV1.get('/health', (req, res) => {
 });
 
 apiV1.get('/health/live', liveHandler);
-apiV1.get('/health/ready', readyHandler(pool));
+apiV1.get('/health/ready', readyHandler(pool, readyChecks));
 
 apiV1.get('/ping', (req, res) => {
   res.json({ ok: true });
@@ -229,6 +233,7 @@ function resolveRole() {
 
 async function start() {
   const role = resolveRole();
+  enforceSecrets();
   if (role === 'worker') {
     const { startWorker } = await import('./worker.js');
     return startWorker();
