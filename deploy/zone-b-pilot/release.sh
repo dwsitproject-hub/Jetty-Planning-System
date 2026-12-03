@@ -47,8 +47,13 @@ if [ "$ROLE" = "be" ]; then
   docker build -f Backend/Dockerfile.prod -t "$JPS_API_IMAGE" -t jps-api:pilot-current Backend
   COMPOSE="docker compose -f $HERE/docker-compose.pilot.backend.yml"
 
-  echo "== migrations, once"
-  $COMPOSE --profile migrate run --rm jps-pilot-migrate
+  # The pilot uses the existing staging database and changes nothing in it. Run migrations only on purpose.
+  if [ "${RUN_MIGRATE:-}" = "1" ]; then
+    echo "== migrations, once (RUN_MIGRATE=1)"
+    $COMPOSE --profile migrate run --rm jps-pilot-migrate
+  else
+    echo "== migrations skipped (set RUN_MIGRATE=1 to run them)"
+  fi
 
   echo "== mail catcher and first API"
   $COMPOSE up -d jps-pilot-mailpit

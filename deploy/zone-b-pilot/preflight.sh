@@ -8,6 +8,7 @@ set -uo pipefail
 ROLE="${1:?usage: preflight.sh be|fe}"
 ENV_FILE="${JPS_ENV_FILE:-/opt/jps-pilot/jps-pilot.env}"
 PROD_RDS_HOST="pgm-d9jn3khh0b3907w4"
+STAGING_RDS_HOST="pgm-d9jx9o06qae8gf3h"
 FAIL=0
 ok()  { echo "  OK    $*"; }
 bad() { echo "  FAIL  $*"; FAIL=1; }
@@ -20,8 +21,8 @@ if grep -q 'CHANGE_ME' "$ENV_FILE"; then bad "unfilled CHANGE_ME values"; else o
 [ "$(get SSO_OIDC_ENABLED)" = "false" ] && ok "Hub SSO is off" || bad "SSO_OIDC_ENABLED must be false in the pilot"
 [ "$(get SMTP_HOST)" = "jps-pilot-mailpit" ] && ok "mail goes to Mailpit" || bad "SMTP_HOST must be jps-pilot-mailpit"
 [ "$(get DHM_WEBHOOK_ENABLED)" = "false" ] && ok "DataHub webhook is off" || bad "DHM_WEBHOOK_ENABLED must be false"
-case "$(get DATABASE_URL)" in *"/jps_pilot"*) ok "database is jps_pilot";; *) bad "DATABASE_URL must end in /jps_pilot";; esac
 case "$(get DATABASE_URL)" in *"$PROD_RDS_HOST"*) bad "DATABASE_URL points at the PRODUCTION RDS";; *) ok "not the production RDS";; esac
+case "$(get DATABASE_URL)" in *"$STAGING_RDS_HOST"*"/jps_db"*) ok "database is the staging jps_db";; *) bad "DATABASE_URL must be the staging RDS ($STAGING_RDS_HOST), database jps_db";; esac
 
 echo "== ports"
 if [ "$ROLE" = "be" ]; then

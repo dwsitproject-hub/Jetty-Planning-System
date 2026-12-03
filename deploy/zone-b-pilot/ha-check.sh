@@ -36,9 +36,10 @@ count_codes < "$OUT"
 run_be "docker start jps-pilot-api-1 >/dev/null"
 sleep 15
 
-echo "== 3. database drop: end every pilot app connection, then request again"
-echo "   Run this on the PILOT database as a superuser, then press Enter here:"
-echo "   SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='jps_pilot' AND pid <> pg_backend_pid();"
+echo "== 3. database drop: end only the pilot's own connections, then request again"
+echo "   Run this on the staging database as the postgres user, then press Enter here"
+echo "   (it ends only connections named jps-pilot-*, never the staging server's own):"
+echo "   SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='jps_db' AND application_name LIKE 'jps-pilot-%' AND pid <> pg_backend_pid();"
 read -r _
 burst 30 | count_codes
 echo "   Expect only 200. One 5xx right at the drop is acceptable; a 5xx that stays is not."

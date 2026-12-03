@@ -1,65 +1,75 @@
 # JPS Zone B pilot kit
 
-Runs the new JPS build on the Zone B servers (FE 172.31.96.50, BE 172.31.96.51) with **two API containers**,
-completely cut off from production (Application Team Guideline v4, "Zone B pilot recipe").
+Runs the new JPS build on the **Zone B servers only** (FE 172.31.96.50, BE 172.31.96.51) with **two API containers**,
+against the **staging** database, completely cut off from production (Application Team Guideline v4, "Zone B pilot recipe").
+Work happens on branch `HA`. Zone A, the production database and the Zone B database are not touched.
 
 | Thing | Pilot setting |
 |---|---|
-| Database | `jps_pilot` on the **staging** RDS, restored from a production dump (`copy-db.sh`) |
+| Database | The existing staging `jps_db` on the staging RDS. We change nothing in it (no copy, no migration needed: it is at migration 160) |
 | E-mail | Mailpit container, UI on `127.0.0.1:8026` only |
 | Hub SSO, DataHub, partner webhooks | Off; sign in with a local account |
-| Files | Local volume, mount check off (no Synology route to Zone B yet) |
+| Files | Local volume, mount check off (no Synology in the pilot) |
+| Background jobs | None on the API containers (`JPS_ROLE=api`); no worker unless you start it on purpose |
 | Ports | BE `13101` / `13102`, FE `8083`, Mailpit UI `8026` (checked by `preflight.sh`) |
 | Docker network | Pinned to `192.168.251.0/24` |
 | Settings | `/opt/jps-pilot/jps-pilot.env`, outside the code checkout |
+| Test address | Direct: `http://172.31.96.50:8083`. Test domain: a hosts-file line on your PC (below) |
 
 ## Before you start
 
-1. **The Zone B servers must be clean.** `docker ps -a` and `crontab -l` on both: no production containers, no JPS cron lines. Stop anything copied from Zone A first.
+1. **The Zone B servers must be clean.** `docker ps -a` and `crontab -l` on both: no production containers, no JPS cron lines. Infra removes anything copied from Zone A first.
 2. Docker, git and Compose v2 installed; GitHub and Docker Hub reachable.
-3. This node is whitelisted on the staging RDS.
+3. This node is allowed to connect to the staging RDS.
 4. A free /24 registered with infra (default `192.168.251.0/24`).
 
 ## Steps
 
 ```bash
-# 1. On BOTH nodes: code checkout and settings
-git clone https://github.com/dwsitproject-hub/Jetty-Planning-System.git /opt/jetty-planning-system-pilot
+# 1. On BOTH nodes: code checkout (branch HA) and settings
+git clone -b HA https://github.com/dwsitproject-hub/Jetty-Planning-System.git /opt/jetty-planning-system-pilot
 mkdir -p /opt/jps-pilot && chmod 700 /opt/jps-pilot
 cp /opt/jetty-planning-system-pilot/deploy/zone-b-pilot/pilot.env.example /opt/jps-pilot/jps-pilot.env
-nano /opt/jps-pilot/jps-pilot.env        # fill every CHANGE_ME; add BACKEND_SERVERS and JPS_PILOT_FE_PORT on the FE node
+nano /opt/jps-pilot/jps-pilot.env        # fill every CHANGE_ME
 
 # 2. Pre-flight (fix every FAIL)
 bash /opt/jetty-planning-system-pilot/deploy/zone-b-pilot/preflight.sh be     # on 172.31.96.51
 bash /opt/jetty-planning-system-pilot/deploy/zone-b-pilot/preflight.sh fe     # on 172.31.96.50
 
-# 3. Pilot database (on the BE node): dump production (read-only) and restore into jps_pilot on the staging RDS
-export SRC_HOST=<production rds host> SRC_USER=postgres SRC_DB=jps_db
-export DST_HOST=<staging rds host>    DST_USER=postgres DST_DB=jps_pilot
-bash /opt/jetty-planning-system-pilot/deploy/zone-b-pilot/copy-db.sh
+# 3. Deploy: backend first, then frontend
+bash /opt/jetty-planning-system-pilot/deploy/zone-b-pilot/release.sh be HA    # BE node
+bash /opt/jetty-planning-system-pilot/deploy/zone-b-pilot/release.sh fe HA    # FE node
 
-# 4. Deploy: backend first, then frontend
-bash /opt/jetty-planning-system-pilot/deploy/zone-b-pilot/release.sh be <branch>   # BE node
-bash /opt/jetty-planning-system-pilot/deploy/zone-b-pilot/release.sh fe <branch>   # FE node
-
-# 5. Checks (from the FE node)
+# 4. Checks (from the FE node)
 export FE_URL=http://172.31.96.50:8083 BE_NODE_SSH=root@172.31.96.51
 bash /opt/jetty-planning-system-pilot/deploy/zone-b-pilot/ha-check.sh
 ```
 
-Frontend settings (FE node, in `jps-pilot.env`): `BACKEND_SERVERS=172.31.96.51:13101,172.31.96.51:13102` and `JPS_PILOT_FE_PORT=8083`.
+`release.sh be` skips the migrate step by default, so the database is not written to. Set `RUN_MIGRATE=1` only if a new migration is ever needed.
+There is no database copy step. `copy-db.sh` is optional and only for a separate staging-to-staging copy; it refuses the production RDS.
+
+## Using the new test domain
+
+Infra gives a test hostname and the address it points to (the v4 recipe uses the ALB virtual IPs: `172.28.92.68` in Zone A, `172.31.106.17` in Zone B). On your PC, as administrator, add one line to
+`C:\Windows\System32\drivers\etc\hosts`:
+
+```
+<ALB address>  <test hostname>
+```
+
+then run `ipconfig /flushdns` and open `http://<test hostname>`. Put the same hostname in `CORS_ORIGIN` and `JPS_PUBLIC_ORIGIN` in the pilot settings. Remove the hosts line after testing.
 
 ## Also check by hand, and keep the output
 
-- **Jobs run once:** start the worker (`--profile worker up -d jps-pilot-worker`), queue test e-mails (Admin > Notification Settings > Send test email, or trigger a notification), and see each e-mail **once** in Mailpit.
-- **Files across nodes (local volume only):** with a shared volume both containers see the same folder; upload through the FE, then stop `jps-pilot-api-1` and download again.
-- **Login:** create a local test user in the pilot database (the copy has none you know the password of).
-- **Nothing reached production:** Hub login page is not offered, Mailpit holds all mail, no partner got a webhook.
+- **Jobs run once:** start the worker (`--profile worker up -d jps-pilot-worker`), trigger a notification, and see each e-mail **once** in Mailpit.
+- **Failover:** `ha-check.sh` stops one API container under load and prints the request results.
+- **Login:** use an existing staging user, or create a local test user; do not use Hub SSO.
+- **Nothing reached production:** the Hub login is not offered, Mailpit holds all mail, no partner got a webhook.
 
 ## Clean up when finished
 
 ```bash
-docker compose -f deploy/zone-b-pilot/docker-compose.pilot.backend.yml down      # BE node (keeps no -v)
+docker compose -f deploy/zone-b-pilot/docker-compose.pilot.backend.yml down      # BE node (do not use -v unless you want the upload volume gone)
 docker compose -f deploy/zone-b-pilot/docker-compose.pilot.frontend.yml down     # FE node
-# drop the jps_pilot database on the staging RDS, delete /opt/jps-pilot/dumps/*.dump and /opt/jps-pilot/
+# remove /opt/jps-pilot/ (it holds the settings and secrets)
 ```

@@ -11,6 +11,7 @@ services:
       JPS_ROLE: api
       PORT: "3000"
       JPS_INSTANCE_ID: pilot-api-1
+      PGAPPNAME: jps-pilot-api-1
     ports:
       - "${JPS_BIND_IP:?}:${JPS_PILOT_API_PORT_1:-13101}:3000"
     volumes:
@@ -25,6 +26,7 @@ services:
       JPS_ROLE: api
       PORT: "3000"
       JPS_INSTANCE_ID: pilot-api-2
+      PGAPPNAME: jps-pilot-api-2
     ports:
       - "${JPS_BIND_IP:?}:${JPS_PILOT_API_PORT_2:-13102}:3000"
     volumes:
@@ -40,6 +42,7 @@ services:
     environment:
       JPS_ROLE: worker
       JPS_INSTANCE_ID: pilot-worker
+      PGAPPNAME: jps-pilot-worker
     healthcheck:
       disable: true
     networks: [jps]

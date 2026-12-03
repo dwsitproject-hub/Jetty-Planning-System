@@ -108,7 +108,7 @@ Pool budget for the DB team: default pool max 10 → 2 API nodes + 1 worker = up
 - **Deploy and backup scripts:** pull images instead of building; stop using `exec jps-api`; backup target moves from the Synology path to NAS or RDS backup.
 - **Database URL** by DNS name with the SSL fix from §2.2.
 - **Files:** `UPLOAD_DIR` → `/mnt/nas/jps` on every node.
-- **Frontend nginx:** remove the `/api` proxy (ALB does it). For `/auth/*` and `/jetty-live-*`, choose one option (Q1): **A** keep a thin nginx proxy to the internal DNS name of the JPS backend and Jetty Live (an allowed path type, no change at Hub), or **B** move SSO under `/api/v1/…` and re-register the OIDC redirect URI at Hub.
+- **Frontend nginx (v4, supersedes the earlier plan):** the ALB goes to the frontend only. Keep the FE proxy for `/api`, `/auth/*` and `/jetty-live-*`, pointed at both backends and the Zone A relay by DNS name. Done: `Frontend/nginx.ha.conf.template`.
 - **Proxy trust:** `TRUST_PROXY` = ALB and API Gateway CIDRs. `CORS_ORIGIN`, `JPS_PUBLIC_ORIGIN`, `OIDC_REDIRECT_URI` from env per environment.
 - **Partner API on the API Gateway:** keep `x-api-key` for partners that cannot do OAuth; allow the integration API and DataHub webhook (raw body kept for the signature) from the gateway only; update `JPS_DATAHUB_WEBHOOK_CALLBACK_URL`; tell partners before cutover.
 - **Jetty Live on the ALB** with WebSocket and long idle timeout; its nginx upstream points to the Zone A DNS name (Zone B has it stopped).
@@ -126,19 +126,20 @@ Pool budget for the DB team: default pool max 10 → 2 API nodes + 1 worker = up
 - Per the cutover runbook: T-7 tests pass, T-1 DNS TTL 60 s and snapshots, T0 deploy on both zones with Zone B weight 0, then 10 → 50 → 100 % over a working day, 7 days on the old path, rollback = weight 0 or old DNS. Migrations must stay backward-compatible.
 - JPS is Tier 1 (DR RTO target < 2 h): DR starts the same ACR images with the DR env and DTS replica; Redis is not used so nothing is lost there; uploads need NAS replication to Zone C; SMTP relay for DR still undecided.
 
-## 4. Questions and decisions
+## 4. Questions and decisions (updated 1 Dec, after Guideline v4)
 
-**For the platform team**
-1. SSO and Jetty Live outside `/api`: option A (thin nginx proxy, no Hub change) or B (move under `/api`, new Hub redirect URI)?
-2. D2: NAS mount path for uploads (`/mnt/nas/jps`) and its replication to Zone C?
-3. D3: internal DNS names and internal load balancer for JPS backend and Jetty Live?
-4. D4: confirm the worker and Jetty Live as Zone A singletons with cold standby on Zone B, and the start procedure.
-5. API Gateway edition: timeout, body size and VPC endpoint for the partner API (SI with documents); ALB idle timeout and body limit for OCR and Excel export.
-6. Routes from Zone A and B to the ATG servers and camera (172.16.11.77, 172.16.246.10, 172.16.247.222), which are inside the new VPC range.
-7. Which outside parties whitelist 147.139.176.70 (ATG, AIS vendors, partners)? Infra needs the list before the NAT Gateway change.
-8. D8: JPS is `energi-up.com` (public). Confirm the listener and whether an internal group outside HO needs access.
-9. SMTP relay reachable from the new VPC and from Zone C.
+| # | Topic | Status | Owner |
+|---|---|---|---|
+| 1 | SSO and Jetty Live paths | **Closed.** v4: ALB to frontend only; the FE nginx forwards `/auth` and Jetty Live. Coded | — |
+| 2 | Uploads (Synology) | **Open.** v4 D2: files stay on the Synology, mounted on every backend; the Zone B route is missing. The Synology is **not replicated**, so DR (Zone C) has no uploaded files unless it is copied (v4 D6) | Network / Infra |
+| 3 | Internal DNS names | **Open.** v4 D3. JPS needs `jps-be-a`, `jps-be-b` and `jps-live` (proposed names under `.int.energi-up.com`) | Infra |
+| 4 | Worker and Jetty Live placement | **Decided (JPS owner):** Zone A only, standby stopped in Zone B. Zone B visitors still see CCTV: the Zone B frontend forwards to the Zone A relay by name (needs a path to ports 3081 and 9999). If Zone A is down, CCTV stops until the standby is started. Improvement to test: if the camera allows two streams, run the relay in both zones with failover | JPS owner / Infra |
+| 5 | Timeouts and body size | **Open.** API Gateway is not built (v4 D11), so nothing to configure; partners keep today's path. JPS needs ALB idle timeout of at least 120 s and a 25 MB body limit (infra guideline: idle at least 120 s, body "agreed per app") | Infra |
+| 6 | Routes to ATG (172.16.11.77, 172.16.246.10) and camera (172.16.247.222) | **Not yet.** Low priority while D4 is Zone A only (Zone B needs them only for a manual failover). Zone B Docker network `172.16.247.0/24` (aastar-price) hides the camera subnet there | Network |
+| 7 | IP allow-lists | **Likely none for JPS.** Deployed code calls only internal systems (ATG, DataHub, Hub, SMTP, KLIP); the AIS clients are unreleased. Ask the ATG, KLIP and SMTP owners whether they allow only 172.28.80.x and add 172.31.96.x for a Zone B failover | JPS owner |
+| 8 | Public ALB / exposure | **Open.** v4 D8: pilots use the internal ALB; JPS is the public `energi-up.com`, so production cutover waits on infra. Hub is private; JPS keeps its own login | Infra |
+| 9 | SMTP relay | **To verify.** Expected yes. Test from Zone B: `timeout 5 bash -c '</dev/tcp/mail.energi-up.com/587' && echo OPEN \|\| echo BLOCKED`; later from Zone C | JPS owner / Infra |
 
-**For you**
-- OK to put the scheduled jobs inside a worker (Phase 1.7), or keep host cron on one designated node?
-- Branch name for Phase 1.
+**Owner answers (1 Dec):** the Synology is out of scope for now (deferred, still a gate before real traffic reaches Zone B); internal DNS names later; ALB idle timeout, body limit and the public ALB are available; routes to ATG and camera requested and not a blocker. Deploying is not going live: every open item is tracked in [HA-GOLIVE-CHECKLIST.md](HA-GOLIVE-CHECKLIST.md).
+
+**Waiting on infra:** the Zone B backend (172.31.96.51) is a clone running about 28 production containers and cron jobs. Infra must remove everything copied from Zone A (except the PM pilot containers), rotate copied secrets, and hand over a clean server. JPS's own container and cron lines on it are already stopped.

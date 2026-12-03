@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Copy the production database into the pilot database on the STAGING RDS (never the other way).
-# Reads production only (pg_dump). Writes only to a database named jps_pilot* on the destination.
+# NOT part of the default pilot (the pilot uses the existing staging jps_db and changes no database).
+# Optional: copy the staging database into a separate jps_pilot* database on the SAME staging RDS.
+# Refuses the production RDS as source or destination.
 #
 #   export SRC_HOST=<production rds host>  SRC_USER=postgres  SRC_DB=jps_db
 #   export DST_HOST=<staging rds host>     DST_USER=postgres  DST_DB=jps_pilot
@@ -19,7 +20,7 @@ case "$DST_DB" in
   jps_pilot*) ;;
   *) echo "Refusing: destination database must be named jps_pilot*"; exit 1;;
 esac
-[ "$SRC_HOST" != "$DST_HOST" ] || { echo "Refusing: source and destination are the same server"; exit 1; }
+case "$SRC_HOST$DST_HOST" in *pgm-d9jn3khh0b3907w4*) echo "Refusing: the production RDS must not be used here"; exit 1;; esac
 
 if [ -z "${SRC_PASSWORD:-}" ]; then read -rsp "Password for $SRC_USER@$SRC_HOST (production, read-only): " SRC_PASSWORD; echo; fi
 if [ -z "${DST_PASSWORD:-}" ]; then read -rsp "Password for $DST_USER@$DST_HOST (staging): " DST_PASSWORD; echo; fi
