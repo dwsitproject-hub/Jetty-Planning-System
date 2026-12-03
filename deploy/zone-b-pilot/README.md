@@ -29,8 +29,10 @@ Work happens on branch `HA`. Zone A, the production database and the Zone B data
 # 1. On BOTH nodes: code checkout (branch HA) and settings
 git clone -b HA https://github.com/dwsitproject-hub/Jetty-Planning-System.git /opt/jetty-planning-system-pilot
 mkdir -p /opt/jps-pilot && chmod 700 /opt/jps-pilot
-cp /opt/jetty-planning-system-pilot/deploy/zone-b-pilot/pilot.env.example /opt/jps-pilot/jps-pilot.env
-nano /opt/jps-pilot/jps-pilot.env        # fill every CHANGE_ME
+# backend node (172.31.96.51):
+cp /opt/jetty-planning-system-pilot/deploy/zone-b-pilot/pilot.env.example /opt/jps-pilot/jps-pilot.env      # then fill every CHANGE_ME
+# frontend node (172.31.96.50): a small file with no secrets
+cp /opt/jetty-planning-system-pilot/deploy/zone-b-pilot/pilot-fe.env.example /opt/jps-pilot/jps-pilot.env
 
 # 2. Pre-flight (fix every FAIL)
 bash /opt/jetty-planning-system-pilot/deploy/zone-b-pilot/preflight.sh be     # on 172.31.96.51

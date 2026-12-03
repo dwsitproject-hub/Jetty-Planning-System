@@ -18,11 +18,16 @@ get() { grep -E "^$1=" "$ENV_FILE" | tail -1 | cut -d= -f2-; }
 
 echo "== settings ($ENV_FILE)"
 if grep -q 'CHANGE_ME' "$ENV_FILE"; then bad "unfilled CHANGE_ME values"; else ok "no CHANGE_ME left"; fi
-[ "$(get SSO_OIDC_ENABLED)" = "false" ] && ok "Hub SSO is off" || bad "SSO_OIDC_ENABLED must be false in the pilot"
-[ "$(get SMTP_HOST)" = "jps-pilot-mailpit" ] && ok "mail goes to Mailpit" || bad "SMTP_HOST must be jps-pilot-mailpit"
-[ "$(get DHM_WEBHOOK_ENABLED)" = "false" ] && ok "DataHub webhook is off" || bad "DHM_WEBHOOK_ENABLED must be false"
-case "$(get DATABASE_URL)" in *"$PROD_RDS_HOST"*) bad "DATABASE_URL points at the PRODUCTION RDS";; *) ok "not the production RDS";; esac
-case "$(get DATABASE_URL)" in *"$STAGING_RDS_HOST"*"/jps_db"*) ok "database is the staging jps_db";; *) bad "DATABASE_URL must be the staging RDS ($STAGING_RDS_HOST), database jps_db";; esac
+if [ "$ROLE" = "be" ]; then
+  [ "$(get SSO_OIDC_ENABLED)" = "false" ] && ok "Hub SSO is off" || bad "SSO_OIDC_ENABLED must be false in the pilot"
+  [ "$(get SMTP_HOST)" = "jps-pilot-mailpit" ] && ok "mail goes to Mailpit" || bad "SMTP_HOST must be jps-pilot-mailpit"
+  [ "$(get DHM_WEBHOOK_ENABLED)" = "false" ] && ok "DataHub webhook is off" || bad "DHM_WEBHOOK_ENABLED must be false"
+  case "$(get DATABASE_URL)" in *"$PROD_RDS_HOST"*) bad "DATABASE_URL points at the PRODUCTION RDS";; *) ok "not the production RDS";; esac
+  case "$(get DATABASE_URL)" in *"$STAGING_RDS_HOST"*"/jps_db"*) ok "database is the staging jps_db";; *) bad "DATABASE_URL must be the staging RDS ($STAGING_RDS_HOST), database jps_db";; esac
+else
+  [ -n "$(get BACKEND_SERVERS)" ] && ok "backends: $(get BACKEND_SERVERS)" || bad "BACKEND_SERVERS is not set"
+  [ -n "$(get JPS_BIND_IP)" ] && ok "bind address $(get JPS_BIND_IP)" || bad "JPS_BIND_IP is not set"
+fi
 
 echo "== ports"
 if [ "$ROLE" = "be" ]; then
