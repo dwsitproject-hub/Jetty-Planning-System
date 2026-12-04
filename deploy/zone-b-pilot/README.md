@@ -64,7 +64,7 @@ then run `ipconfig /flushdns` and open `http://<test hostname>`. Put the same ho
 ## Also check by hand, and keep the output
 
 - **Jobs run once:** start the worker (`--profile worker up -d jps-pilot-worker`), trigger a notification, and see each e-mail **once** in Mailpit.
-- **Failover:** `ha-check.sh` stops one API container under load and prints the request results.
+- **Failover and database drop:** `ha-check.sh` stops `jps-pilot-be-jps-pilot-api-1-1` under load, then runs `db-drop.sh` (ends only the connections named `jps-pilot-*`; no data is written) and prints the request results. A failed stop makes the test stop with an error instead of printing a misleading result.
 - **Login:** use an existing staging user, or create a local test user; do not use Hub SSO.
 - **Nothing reached production:** the Hub login is not offered, Mailpit holds all mail, no partner got a webhook.
 

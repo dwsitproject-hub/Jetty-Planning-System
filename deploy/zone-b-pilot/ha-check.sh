@@ -8,6 +8,9 @@ set -uo pipefail
 
 FE_URL="${FE_URL:?set FE_URL}"
 BE_NODE_SSH="${BE_NODE_SSH:-local}"
+# Docker Compose prefixes container names with the project name (jps-pilot-be).
+API_CONTAINER="${API_CONTAINER:-jps-pilot-be-jps-pilot-api-1-1}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 N="${N:-120}"
 OUT="$(mktemp)"
 
@@ -26,21 +29,19 @@ burst() {
 echo "== 1. baseline: $N requests"
 burst "$N" | count_codes
 
-echo "== 2. failover: stop jps-pilot-api-1 while $N requests run"
+echo "== 2. failover: stop $API_CONTAINER while $N requests run"
 ( burst "$N" > "$OUT" ) &
 LOOP=$!
 sleep 2
-run_be "docker stop jps-pilot-api-1 >/dev/null"
+run_be "docker stop $API_CONTAINER >/dev/null" || { echo "FAILED to stop $API_CONTAINER: this test is not valid"; exit 1; }
 wait "$LOOP"
 count_codes < "$OUT"
-run_be "docker start jps-pilot-api-1 >/dev/null"
+run_be "docker start $API_CONTAINER >/dev/null"
 sleep 15
 
-echo "== 3. database drop: end only the pilot's own connections, then request again"
-echo "   Run this on the staging database as the postgres user, then press Enter here"
-echo "   (it ends only connections named jps-pilot-*, never the staging server's own):"
-echo "   SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='jps_db' AND application_name LIKE 'jps-pilot-%' AND pid <> pg_backend_pid();"
-read -r _
+echo "== 3. database drop: end only the pilot's own connections (jps-pilot-*), then request again"
+bash "$HERE/db-drop.sh" || { echo "db-drop.sh failed: this test is not valid"; exit 1; }
+sleep 2
 burst 30 | count_codes
 echo "   Expect only 200. One 5xx right at the drop is acceptable; a 5xx that stays is not."
 
