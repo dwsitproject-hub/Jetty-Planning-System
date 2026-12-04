@@ -19,7 +19,8 @@ TAG="$(git rev-parse --short HEAD)"
 echo "== releasing $ROLE from $BRANCH @ $TAG"
 
 # Read the pilot settings without sourcing them (a password may contain # or $).
-get() { grep -E "^$1=" "$ENV_FILE" | tail -1 | cut -d= -f2-; }
+# A key that is not in the file gives an empty value (the frontend file has no backend keys); it must not stop the script.
+get() { grep -E "^$1=" "$ENV_FILE" | tail -1 | cut -d= -f2- || true; }
 export JPS_ENV_FILE="$ENV_FILE"
 JPS_SUBNET="$(get JPS_SUBNET)"; export JPS_SUBNET
 JPS_BIND_IP="$(get JPS_BIND_IP)"; export JPS_BIND_IP
