@@ -4,6 +4,8 @@
 
 **Status (1 Dec):** Phase 1 is on staging (PR #50) and in `pre-production` (PR #51, not yet deployed to production). Guideline v4 work (§0b) is coded on branch `feat/ha-v4-readiness`, tested locally, not deployed. The Zone B pilot waits for infra to clean the Zone B backend.
 
+> **Update 4 Dec:** Zone B was rebuilt as new servers (frontend 172.28.96.50, backend 172.28.96.51, 8 GiB each) and the ALB addresses changed (see HA-GOLIVE-CHECKLIST.md). References below to 172.31.96.x describe the old clones.
+
 ## 0. Reassessment against Guideline v4 (1 Dec) — supersedes sections 1 to 4 where they differ
 
 v4 (Application Team Guideline, 1 Dec) changes the routing and adds a mandatory **isolated Zone B pilot** before production is touched.
@@ -36,7 +38,7 @@ v4 (Application Team Guideline, 1 Dec) changes the routing and adds a mandatory 
 | R5 jobs once | Lock, or a single-replica worker | 5 cron jobs already hold a Postgres lock. **Email worker, webhook worker, ATG job startup and log purge do not** | **Code (main blocker)** |
 | R6 Redis | Move Redis containers to ApsaraDB Redis | JPS uses no Redis | None |
 | R7 PG HA | `sslmode=require`, reconnect after failover, migrations once | No SSL setting anywhere. Pool has keepalive and timeouts. Migrations are a one-off `exec` | Config (see trap below) |
-| R8 DNS names | No fixed IPs (Zone B is 172.31.96.x) | Hard-coded IPs in `datahub-config.js`, `nginx.alicloud-app.conf`, backup scripts, `.env.example` | Config + 1 code line |
+| R8 DNS names | No fixed IPs (Zone B is 172.28.96.x since the 4 Dec rebuild) | Hard-coded IPs in `datahub-config.js`, `nginx.alicloud-app.conf`, backup scripts, `.env.example` | Config + 1 code line |
 | R9 DR start | Starts from image + env only | Dockerfile is a dev one (`npm install`, `node --watch`); images built on servers | New production image |
 | R10 staging | Same images and env names | Staging runs on its own compose files | Align |
 

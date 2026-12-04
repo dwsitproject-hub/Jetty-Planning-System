@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Failover and database-drop checks for the JPS pilot, run through the frontend.
-#   export FE_URL=http://172.31.96.50:8083
-#   export BE_NODE_SSH=root@172.31.96.51        # where the two API containers run ("local" if you are on it)
+#   export FE_URL=http://172.28.96.50:8083
+#   export BE_NODE_SSH=root@172.28.96.51        # where the two API containers run ("local" if you are on it)
 #   bash deploy/zone-b-pilot/ha-check.sh
 # Prints the numbers to put in the write-up; changes nothing except stopping and restarting jps-pilot-api-1.
 set -uo pipefail

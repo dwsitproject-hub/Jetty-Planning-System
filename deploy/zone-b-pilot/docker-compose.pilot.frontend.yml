@@ -1,4 +1,4 @@
-# JPS Zone B pilot, FRONTEND node (172.31.96.50): one nginx sending /api to both pilot backends.
+# JPS Zone B pilot, FRONTEND node (172.28.96.50): one nginx sending /api to both pilot backends.
 # Run through release.sh. BACKEND_SERVERS comes from the pilot env file.
 name: jps-pilot-fe
 
@@ -7,7 +7,7 @@ services:
     image: ${JPS_FE_IMAGE:?set JPS_FE_IMAGE}
     restart: unless-stopped
     environment:
-      BACKEND_SERVERS: ${BACKEND_SERVERS:?set BACKEND_SERVERS, e.g. 172.31.96.51:13101,172.31.96.51:13102}
+      BACKEND_SERVERS: ${BACKEND_SERVERS:?set BACKEND_SERVERS, e.g. 172.28.96.51:13101,172.28.96.51:13102}
       # The pilot has no Jetty Live: point both at a backend so nginx starts; the page is not tested.
       JETTY_LIVE_HTTP: ${BACKEND_FIRST:?set BACKEND_FIRST to the first host:port}
       JETTY_LIVE_WS: ${BACKEND_FIRST:?set BACKEND_FIRST to the first host:port}

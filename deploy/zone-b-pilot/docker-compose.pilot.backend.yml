@@ -1,4 +1,4 @@
-# JPS Zone B pilot, BACKEND node (172.31.96.51): two API containers + Mailpit, cut off from production.
+# JPS Zone B pilot, BACKEND node (172.28.96.51): two API containers + Mailpit, cut off from production.
 # Settings: /opt/jps-pilot/jps-pilot.env (see pilot.env.example). Run through release.sh.
 name: jps-pilot-be
 

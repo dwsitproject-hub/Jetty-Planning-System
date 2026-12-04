@@ -4,6 +4,20 @@ Deploying code is not going live. Each item below must be closed with the networ
 
 Status as of 1 Dec 2026. Plan and background: [HA-APIGW-READINESS-PLAN.md](HA-APIGW-READINESS-PLAN.md).
 
+## New Zone B servers and ALB addresses (4 Dec 2026)
+
+| Server | Address | Size |
+|---|---|---|
+| ZoneB-ECS-App (frontend) | 172.28.96.50 | ecs.g9i.large, 2 vCPU, 8 GiB, 80 GB |
+| ZoneB-ECS-DB (backend) | 172.28.96.51 | ecs.g9i.large, 2 vCPU, 8 GiB, 80 GB |
+
+| ALB | Zone A | Zone B |
+|---|---|---|
+| Local (office) | 172.28.92.68 | 172.28.103.207 |
+| Internet | 172.28.92.71 | 172.28.103.210 |
+
+These replace the earlier clones at 172.31.96.50 and .51 (history below refers to those). The new servers must be audited for leftovers before use.
+
 ## Team decisions (3 Dec 2026)
 
 - Make changes in **Zone B only**. Zone A, the production environment and the Zone B database are not touched. Phase 1 on production Zone A (deployed 1 Dec) stays as it is; the v4 code is not redeployed to Zone A.
@@ -31,7 +45,7 @@ Status as of 1 Dec 2026. Plan and background: [HA-APIGW-READINESS-PLAN.md](HA-AP
 | 4 | Zone B frontend can reach the Zone A CCTV relay (ports 3081, 9999) | Visitors routed to Zone B must still see live CCTV | Network | To verify |
 | 5 | Zone B reaches the SMTP relay (`mail.energi-up.com:587`); Zone C later | Notification emails | Infra | To verify (one-line test in the plan) |
 | 6 | ATG (`172.16.11.77`, `172.16.246.10`) and camera (`172.16.247.222`) routes from Zone B; fix Docker network `172.16.247.0/24` on the Zone B backend | Only for a manual failover of the worker or relay to Zone B | Network | Requested. **Not a blocker** (worker and relay are Zone A only) |
-| 7 | Allow-lists: ATG, KLIP and SMTP owners accept 172.31.96.x as well as 172.28.80.x | A Zone B node is refused otherwise | JPS owner | To confirm with the owners |
+| 7 | Allow-lists: ATG, KLIP and SMTP owners accept the new Zone B addresses (172.28.96.50 and .51) as well as 172.28.80.x | A Zone B node is refused otherwise | JPS owner | To confirm with the owners |
 | 8 | Database TLS: `DATABASE_SSL` plus the ApsaraDB CA file on the production nodes | `sslmode=require` in the URL fails on this driver; test on the pilot first | JPS owner | To configure and test |
 | 9 | Zone B pilot passed: failover (no failed requests), database drop, each email once in Mailpit, two API containers healthy | Infra's gate before ALB onboarding | JPS owner | Blocked by item 1 |
 | 10 | Production settings for Zone B provisioned securely (same `JWT_SECRET`, `SSO_TOKEN_SECRET`, `NOTIFICATION_ENCRYPTION_KEY` as Zone A; never copied between zones) | A different key breaks logins and stored secrets once Zone B serves traffic | JPS owner | Later |

@@ -1,6 +1,6 @@
 # JPS Zone B pilot kit
 
-Runs the new JPS build on the **Zone B servers only** (FE 172.31.96.50, BE 172.31.96.51) with **two API containers**,
+Runs the new JPS build on the **Zone B servers only** (FE 172.28.96.50, BE 172.28.96.51) with **two API containers**,
 against the **staging** database, completely cut off from production (Application Team Guideline v4, "Zone B pilot recipe").
 Work happens on branch `HA`. Zone A, the production database and the Zone B database are not touched.
 
@@ -14,11 +14,11 @@ Work happens on branch `HA`. Zone A, the production database and the Zone B data
 | Ports | BE `13101` / `13102`, FE `8083`, Mailpit UI `8026` (checked by `preflight.sh`) |
 | Docker network | Pinned to `192.168.251.0/24` |
 | Settings | `/opt/jps-pilot/jps-pilot.env`, outside the code checkout |
-| Test address | Direct: `http://172.31.96.50:8083`. Test domain: a hosts-file line on your PC (below) |
+| Test address | Direct: `http://172.28.96.50:8083`. Test domain: a hosts-file line on your PC (below) |
 
 ## Before you start
 
-1. **The Zone B servers must be clean.** `docker ps -a` and `crontab -l` on both: no production containers, no JPS cron lines. Infra removes anything copied from Zone A first.
+1. **The Zone B servers must be clean.** They were rebuilt on 4 Dec (frontend 172.28.96.50, backend 172.28.96.51, 8 GiB each). Still check `docker ps -a`, `crontab -l` and the host nginx on both: no production containers, no JPS cron lines. Anything copied from Zone A is infra's to remove first.
 2. Docker, git and Compose v2 installed; GitHub and Docker Hub reachable.
 3. This node is allowed to connect to the staging RDS.
 4. A free /24 registered with infra (default `192.168.251.0/24`).
@@ -29,21 +29,21 @@ Work happens on branch `HA`. Zone A, the production database and the Zone B data
 # 1. On BOTH nodes: code checkout (branch HA) and settings
 git clone -b HA https://github.com/dwsitproject-hub/Jetty-Planning-System.git /opt/jetty-planning-system-pilot
 mkdir -p /opt/jps-pilot && chmod 700 /opt/jps-pilot
-# backend node (172.31.96.51):
+# backend node (172.28.96.51):
 cp /opt/jetty-planning-system-pilot/deploy/zone-b-pilot/pilot.env.example /opt/jps-pilot/jps-pilot.env      # then fill every CHANGE_ME
-# frontend node (172.31.96.50): a small file with no secrets
+# frontend node (172.28.96.50): a small file with no secrets
 cp /opt/jetty-planning-system-pilot/deploy/zone-b-pilot/pilot-fe.env.example /opt/jps-pilot/jps-pilot.env
 
 # 2. Pre-flight (fix every FAIL)
-bash /opt/jetty-planning-system-pilot/deploy/zone-b-pilot/preflight.sh be     # on 172.31.96.51
-bash /opt/jetty-planning-system-pilot/deploy/zone-b-pilot/preflight.sh fe     # on 172.31.96.50
+bash /opt/jetty-planning-system-pilot/deploy/zone-b-pilot/preflight.sh be     # on 172.28.96.51
+bash /opt/jetty-planning-system-pilot/deploy/zone-b-pilot/preflight.sh fe     # on 172.28.96.50
 
 # 3. Deploy: backend first, then frontend
 bash /opt/jetty-planning-system-pilot/deploy/zone-b-pilot/release.sh be HA    # BE node
 bash /opt/jetty-planning-system-pilot/deploy/zone-b-pilot/release.sh fe HA    # FE node
 
 # 4. Checks (from the FE node)
-export FE_URL=http://172.31.96.50:8083 BE_NODE_SSH=root@172.31.96.51
+export FE_URL=http://172.28.96.50:8083 BE_NODE_SSH=root@172.28.96.51
 bash /opt/jetty-planning-system-pilot/deploy/zone-b-pilot/ha-check.sh
 ```
 
@@ -52,7 +52,7 @@ There is no database copy step. `copy-db.sh` is optional and only for a separate
 
 ## Using the new test domain
 
-Infra gives a test hostname and the address it points to (the v4 recipe uses the ALB virtual IPs: `172.28.92.68` in Zone A, `172.31.106.17` in Zone B). On your PC, as administrator, add one line to
+Infra gives a test hostname and the address it points to (ALB Local, for the office: Zone A `172.28.92.68`, Zone B `172.28.103.207`; ALB Internet: Zone A `172.28.92.71`, Zone B `172.28.103.210`). On your PC, as administrator, add one line to
 `C:\Windows\System32\drivers\etc\hosts`:
 
 ```
