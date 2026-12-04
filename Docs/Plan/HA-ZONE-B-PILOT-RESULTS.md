@@ -31,7 +31,9 @@ Not covered: jobs run once on two nodes, the shared upload folder, a rolling dep
 | **Failover:** stop one API container (`jps-pilot-be-jps-pilot-api-1-1`) while 120 requests run | **120 of 120 HTTP 200**; the container restarted and became healthy |
 | **Database drop:** end only the pilot's own connections (2 ended) | **30 of 30 HTTP 200** afterwards; the APIs reconnected without a restart |
 | Browser login and navigation through the frontend | Works (Live Ops, other pages) |
-| Session with one backend stopped, then the other | The session continued and pages loaded |
+| **Session across nodes:** log in (served by api-1), stop api-1 | api-2, which never saw the login, accepted the session: Live Ops (Last updated 17:18 to 17:20), Allocation & Berthing, At-Berth Executions and Admin loaded |
+| Reverse: restart api-1, stop api-2 | The session continued on api-1 (Live Ops, Last updated 17:22); both nodes restored and healthy afterwards |
+| Log review after all tests | Only expected lines: the pool reporting the connections ended by the database-drop test ("terminating connection due to administrator command", discarded and replaced) and one failed login (a wrong password typed by the tester). No error or fatal lines |
 | Graceful stop | Containers exit with code 0 (local test, 25 s limit) |
 
 The first run of the failover test was **invalid**: the script named a container that does not exist (Compose prefixes names with the project name). The script now aborts when the stop fails; the numbers above are from the fixed version.
