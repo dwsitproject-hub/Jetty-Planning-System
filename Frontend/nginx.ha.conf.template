@@ -10,6 +10,9 @@ map $http_x_forwarded_proto $jps_forwarded_proto {
 upstream jps_backend {
 ${BACKEND_UPSTREAM_SERVERS}
     keepalive 16;
+    # Guideline v4: keep idle connections to the backends shorter than the ALB idle timeout (75 s),
+    # or a POST can land on a connection the ALB already closed (a failed save that is not retried).
+    keepalive_timeout 10s;
 }
 
 upstream jps_jetty_live_http {
