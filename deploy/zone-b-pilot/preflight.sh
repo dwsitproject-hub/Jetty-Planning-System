@@ -32,6 +32,8 @@ fi
 echo "== ports"
 if [ "$ROLE" = "be" ]; then
   PORT_KEYS="JPS_PILOT_API_PORT_1 JPS_PILOT_API_PORT_2 JPS_PILOT_MAILPIT_UI_PORT"
+  # One API container on this node (Zone A Test backend): no second API port.
+  if [ "$(get JPS_PILOT_API_COUNT)" = "1" ]; then PORT_KEYS="JPS_PILOT_API_PORT_1 JPS_PILOT_MAILPIT_UI_PORT"; fi
 else
   PORT_KEYS="JPS_PILOT_FE_PORT"
 fi

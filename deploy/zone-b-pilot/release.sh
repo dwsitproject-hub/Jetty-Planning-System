@@ -27,6 +27,8 @@ JPS_BIND_IP="$(get JPS_BIND_IP)"; export JPS_BIND_IP
 JPS_PILOT_API_PORT_1="$(get JPS_PILOT_API_PORT_1)"; export JPS_PILOT_API_PORT_1
 JPS_PILOT_API_PORT_2="$(get JPS_PILOT_API_PORT_2)"; export JPS_PILOT_API_PORT_2
 JPS_PILOT_MAILPIT_UI_PORT="$(get JPS_PILOT_MAILPIT_UI_PORT)"; export JPS_PILOT_MAILPIT_UI_PORT
+# 2 = both API containers (Zone B backend, default). 1 = one API container on this node (Zone A Test backend, guideline: one backend per server).
+API_COUNT="$(get JPS_PILOT_API_COUNT)"; API_COUNT="${API_COUNT:-2}"
 
 wait_healthy() {
   local name="$1" i
@@ -61,9 +63,13 @@ if [ "$ROLE" = "be" ]; then
   $COMPOSE up -d --no-deps jps-pilot-api-1
   wait_healthy "$($COMPOSE ps -q jps-pilot-api-1)"
 
-  echo "== second API (the first keeps serving)"
-  $COMPOSE up -d --no-deps jps-pilot-api-2
-  wait_healthy "$($COMPOSE ps -q jps-pilot-api-2)"
+  if [ "$API_COUNT" = "1" ]; then
+    echo "== one API container on this node (JPS_PILOT_API_COUNT=1)"
+  else
+    echo "== second API (the first keeps serving)"
+    $COMPOSE up -d --no-deps jps-pilot-api-2
+    wait_healthy "$($COMPOSE ps -q jps-pilot-api-2)"
+  fi
   $COMPOSE ps
 else
   JPS_FE_IMAGE="jps-fe:pilot-$TAG"; export JPS_FE_IMAGE
