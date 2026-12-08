@@ -27,6 +27,8 @@ JPS_BIND_IP="$(get JPS_BIND_IP)"; export JPS_BIND_IP
 JPS_PILOT_API_PORT_1="$(get JPS_PILOT_API_PORT_1)"; export JPS_PILOT_API_PORT_1
 JPS_PILOT_API_PORT_2="$(get JPS_PILOT_API_PORT_2)"; export JPS_PILOT_API_PORT_2
 JPS_PILOT_MAILPIT_UI_PORT="$(get JPS_PILOT_MAILPIT_UI_PORT)"; export JPS_PILOT_MAILPIT_UI_PORT
+# Instance ids must differ between nodes (an ATG job is owned by an instance id; a restart fails the jobs that id owns).
+JPS_INSTANCE_PREFIX="$(get JPS_INSTANCE_PREFIX)"; export JPS_INSTANCE_PREFIX="${JPS_INSTANCE_PREFIX:-pilot}"
 # 2 = both API containers (Zone B backend, default). 1 = one API container on this node (Zone A Test backend, guideline: one backend per server).
 API_COUNT="$(get JPS_PILOT_API_COUNT)"; API_COUNT="${API_COUNT:-2}"
 
